@@ -28,23 +28,26 @@ jobs:
         id: find_root
         run: |
           PKG=$(find . -maxdepth 4 -name "package.json" | head -n 1)
-          if [ -z "$PKG" ]; then
-            echo "HATA: package.json bulunamadı!"
-            find . -maxdepth 3
-            exit 1
-          fi
           DIR=$(dirname "$PKG")
           echo "root=$DIR" >> $GITHUB_OUTPUT
-          echo "Bulunan klasör: $DIR"
 
       - name: Bağımlılıkları yükle
         working-directory: ${{ steps.find_root.outputs.root }}
         run: npm install
 
+      - name: Offline OCR motorunu (Tesseract + TR/EN dil paketi) APK içine paketle
+        working-directory: ${{ steps.find_root.outputs.root }}
+        run: |
+          mkdir -p www/vendor/ocr/lang
+          curl -fsSL https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js -o www/vendor/ocr/tesseract.min.js
+          curl -fsSL https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js -o www/vendor/ocr/worker.min.js
+          curl -fsSL https://cdn.jsdelivr.net/npm/tesseract.js-core@5/tesseract-core-simd.wasm.js -o www/vendor/ocr/tesseract-core-simd.wasm.js
+          curl -fsSL https://tessdata.projectnaptha.com/4.0.0/tur.traineddata.gz -o www/vendor/ocr/lang/tur.traineddata.gz
+          curl -fsSL https://tessdata.projectnaptha.com/4.0.0/eng.traineddata.gz -o www/vendor/ocr/lang/eng.traineddata.gz
+
       - name: Web dosyalarını hazırla (www)
         working-directory: ${{ steps.find_root.outputs.root }}
         run: |
-          mkdir -p www
           cp -r index.html tests.html manifest.json sw.js assets src www/
           node -e "
             const fs = require('fs');
