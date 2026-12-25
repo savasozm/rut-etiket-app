@@ -1,11 +1,12 @@
 /**
- * Offline-first Service Worker.
- * Dış sunucu/bulut bağımlılığı olmadan app shell dosyalarını yerelde önbelleğe alır.
+ * Offline-first Service Worker (v2).
+ * Uygulama kabuğunu ve varsa yerel OCR dosyalarını önbellekte tutar.
  */
-const CACHE_NAME = 'rut-etiket-offline-v1';
+const CACHE_NAME = 'rut-etiket-pro-v2';
 const APP_SHELL = [
   './',
   './index.html',
+  './tests.html',
   './manifest.json',
   './assets/icon.svg',
   './assets/styles.css',
@@ -30,11 +31,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
-      )
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -43,17 +40,18 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  // Yalnızca aynı origin (tam local/offline öncelikli)
-  if (url.origin !== self.location.origin) return;
+  // Aynı origin veya Tesseract dil/CDN dosyalarını cache-first sakla (sonraki açılışlarda offline çalışsın)
+  const isOcrAsset =
+    url.hostname.includes('jsdelivr.net') ||
+    url.hostname.includes('projectnaptha.com');
+  if (url.origin !== self.location.origin && !isOcrAsset) return;
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request)
         .then((response) => {
-          if (!response || response.status !== 200 || response.type !== 'basic') {
-            return response;
-          }
+          if (!response || response.status !== 200) return response;
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
           return response;

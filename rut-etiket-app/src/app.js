@@ -13,6 +13,7 @@ import {
   formatDisplayDateTime,
   generateRecordId,
   normalizeFirmaAdi,
+  normalizeRutAdi,
 } from './state.js';
 import { SAMPLE_RAW_TEXTS } from './test-samples.js';
 import { buildRouteExportPackage } from './xlsx-zip-builder.js';
@@ -21,10 +22,8 @@ const ui = {};
 let routes = [];
 let activeRoute = null;
 let routeRecords = [];
+let allRecords = [];
 let settings = {};
-let photoUrlCache = new Map();
-
-// 2 Adımlı Çekim Draft State
 let draft = createEmptyDraft();
 
 function createEmptyDraft() {
@@ -33,8 +32,7 @@ function createEmptyDraft() {
     recordId: generateRecordId(),
     labelBlob: null,
     labelPreviewUrl: null,
-    productBlobs: [], // [{ blob, url }]
-    parsed: null,
+    productBlobs: [],
     sadeceEtiket: false,
   };
 }
@@ -64,7 +62,6 @@ function switchTab(tabName) {
 }
 
 async function init() {
-  // Service Worker kaydet (tam offline app shell)
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
@@ -75,11 +72,12 @@ async function init() {
   await localDB.open();
   settings = await localDB.getSettings();
   routes = await localDB.getAllRoutes();
+  ui.chkAutoRoute.checked = settings.autoRouteFromLabel !== false;
 
   const savedRouteId = localStorage.getItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID);
   activeRoute = routes.find((r) => r.id === savedRouteId) || routes[0] || null;
 
-  await refreshActiveRouteData();
+  await refreshData();
   renderRouteBar();
   renderSettingsPanel();
   showToast('Yerel veritabanı hazır (offline).');
@@ -87,15 +85,16 @@ async function init() {
 
 function cacheDom() {
   [
-    'routeSelect', 'btnAddRouteToggle', 'newRouteRow', 'newRouteInput', 'btnCreateRoute', 'routeMeta',
-    'stepPillA', 'stepPillB', 'stepACard', 'stepBCard', 'detectedTypeBadge',
-    'labelPhotoInput', 'btnTakeLabelPhoto', 'btnLoadSampleShipment', 'btnLoadSampleParti', 'labelPreviewImg',
-    'ocrRawInput', 'btnRunParser', 'parserWarnings',
-    'fTip', 'fFirma', 'fUrunAdi', 'fAdet', 'fUrunKodu', 'fPartiNo', 'fTarihSkt', 'fBarkod', 'fMenu', 'fOgun', 'fHat', 'fNotlar',
+    'routeSelect', 'btnAddRouteToggle', 'newRouteRow', 'newRouteInput', 'btnCreateRoute',
+    'chkAutoRoute', 'routeMeta',
+    'stepPillA', 'stepPillB', 'stepACard', 'stepBCard', 'ocrConfidenceBadge',
+    'labelPhotoInput', 'btnTakeLabelPhoto', 'btnLoadSampleLibal', 'ocrStatusBox', 'labelPreviewImg',
+    'fUrunAdi', 'fFirma', 'fRut', 'fAdet', 'parserWarnings', 'secondaryDetails',
+    'ocrRawInput', 'btnRunParser', 'fTarih', 'fBarkod', 'fMenu', 'fNotlar',
     'btnClearStepA', 'btnConfirmStepA',
     'stepBSummary', 'productPhotoInput', 'btnAddProductPhoto', 'btnAddSyntheticProductPhoto', 'productThumbGrid',
     'btnBackToStepA', 'btnSkipProductPhoto', 'btnSaveRecordFinal',
-    'groupsStats', 'companyGroupsContainer',
+    'routeOverviewList', 'groupsStats', 'companyGroupsContainer',
     'sendRouteBadge', 'sendSummaryStats', 'btnBuildAndSend', 'btnDownloadZipOnly', 'btnDownloadXlsxOnly',
     'sendResultBox', 'waMessagePreview', 'btnCopyWaMessage', 'dispatchHistoryContainer',
     'storageStatusAlert', 'sCustomRootPath', 'btnPickSafDir', 'btnSaveSettings', 'sAutoCompress',
@@ -111,16 +110,19 @@ function bindEvents() {
   });
 
   ui.routeSelect.addEventListener('change', async (e) => {
-    const next = routes.find((r) => r.id === e.target.value);
-    if (!next) return;
-    activeRoute = next;
-    localStorage.setItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID, next.id);
-    await refreshActiveRouteData();
-    renderRouteBar();
-    renderGroups();
-    renderSendPanel();
-    updateResetLabel();
-    showToast(`Aktif rut: ${next.name}`);
+    await selectRouteById(e.target.value);
+  });
+
+  ui.chkAutoRoute.addEventListener('change', async () => {
+    settings = await localDB.saveSettings({
+      ...settings,
+      autoRouteFromLabel: ui.chkAutoRoute.checked,
+    });
+    showToast(
+      settings.autoRouteFromLabel
+        ? 'Otomatik rut ayrımı AÇIK (etiketten okunan ruta gider).'
+        : 'Sabit rut modu AÇIK (tüm kayıtlar seçili ruta gider).'
+    );
   });
 
   ui.btnAddRouteToggle.addEventListener('click', () => {
@@ -137,22 +139,21 @@ function bindEvents() {
     localStorage.setItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID, created.id);
     ui.newRouteInput.value = '';
     ui.newRouteRow.classList.add('hidden');
-    await refreshActiveRouteData();
+    await refreshData();
     renderRouteBar();
     updateResetLabel();
     showToast(`Rut seçildi: ${created.name}`);
   });
 
-  // Adım A olayları
+  // Adım A
   ui.btnTakeLabelPhoto.addEventListener('click', () => ui.labelPhotoInput.click());
   ui.labelPhotoInput.addEventListener('change', handleLabelPhotoSelected);
-  ui.btnLoadSampleShipment.addEventListener('click', () => loadSampleIntoForm('LIBAL_SEVKIYAT'));
-  ui.btnLoadSampleParti.addEventListener('click', () => loadSampleIntoForm('SUZME_PARTI_SKT'));
-  ui.btnRunParser.addEventListener('click', () => runParserFromTextarea());
+  ui.btnLoadSampleLibal.addEventListener('click', loadSampleLibal);
+  ui.btnRunParser.addEventListener('click', () => applyParsedToForm(parseLabelText(ui.ocrRawInput.value)));
   ui.btnClearStepA.addEventListener('click', resetDraftForm);
   ui.btnConfirmStepA.addEventListener('click', goToStepB);
 
-  // Adım B olayları
+  // Adım B
   ui.btnAddProductPhoto.addEventListener('click', () => ui.productPhotoInput.click());
   ui.productPhotoInput.addEventListener('change', handleProductPhotosSelected);
   ui.btnAddSyntheticProductPhoto.addEventListener('click', handleAddSyntheticProductPhoto);
@@ -166,7 +167,7 @@ function bindEvents() {
     await saveDraftRecord();
   });
 
-  // Gönder / ZIP olayları
+  // Gönder
   ui.btnBuildAndSend.addEventListener('click', handleBuildAndSend);
   ui.btnDownloadZipOnly.addEventListener('click', () => handleDownloadOnly('zip'));
   ui.btnDownloadXlsxOnly.addEventListener('click', () => handleDownloadOnly('xlsx'));
@@ -174,13 +175,13 @@ function bindEvents() {
     const text = ui.waMessagePreview.textContent || '';
     try {
       await navigator.clipboard.writeText(text);
-      showToast('WhatsApp özet mesajı kopyalandı.');
+      showToast('WhatsApp özeti kopyalandı.');
     } catch {
-      showToast('Kopyalama desteklenmiyor; metni elle seçebilirsiniz.');
+      showToast('Kopyalama desteklenmiyor.');
     }
   });
 
-  // Ayarlar & Sıfırla olayları
+  // Ayarlar & Sıfırla
   ui.btnPickSafDir.addEventListener('click', async () => {
     const res = await photoManager.pickSafDirectory();
     showToast(res.message);
@@ -201,18 +202,33 @@ function bindEvents() {
     showToast(verify.message);
   });
 
-  ui.btnLoadDemoData.addEventListener('click', loadDemoRecordsIntoActiveRoute);
+  ui.btnLoadDemoData.addEventListener('click', loadDemoRecords);
   ui.resetScope.addEventListener('change', updateResetLabel);
   ui.btnExecuteReset.addEventListener('click', handleGuardedReset);
 }
 
-async function refreshActiveRouteData() {
-  if (!activeRoute) {
+async function selectRouteById(routeId) {
+  const next = routes.find((r) => r.id === routeId);
+  if (!next) return;
+  activeRoute = next;
+  localStorage.setItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID, next.id);
+  await refreshData();
+  renderRouteBar();
+  renderGroups();
+  renderSendPanel();
+  updateResetLabel();
+}
+
+async function refreshData() {
+  routes = await localDB.getAllRoutes();
+  allRecords = await localDB.getAllRecords();
+  if (!activeRoute && routes.length > 0) activeRoute = routes[0];
+  if (activeRoute) {
+    activeRoute = routes.find((r) => r.id === activeRoute.id) || activeRoute;
+    routeRecords = allRecords.filter((r) => r.routeId === activeRoute.id);
+  } else {
     routeRecords = [];
-    return;
   }
-  activeRoute = (await localDB.getRoute(activeRoute.id)) || activeRoute;
-  routeRecords = await localDB.getRecordsByRoute(activeRoute.id);
 }
 
 function renderRouteBar() {
@@ -220,7 +236,8 @@ function renderRouteBar() {
   for (const r of routes) {
     const opt = document.createElement('option');
     opt.value = r.id;
-    opt.textContent = r.name;
+    const count = allRecords.filter((rec) => rec.routeId === r.id).length;
+    opt.textContent = count > 0 ? `${r.name} (${count} kayıt)` : r.name;
     if (activeRoute && r.id === activeRoute.id) opt.selected = true;
     ui.routeSelect.appendChild(opt);
   }
@@ -259,103 +276,137 @@ async function handleLabelPhotoSelected(e) {
   ui.labelPreviewImg.src = draft.labelPreviewUrl;
   ui.labelPreviewImg.classList.remove('hidden');
 
-  showToast('Etiket fotoğrafı alındı, yerel barkod/OCR deneniyor...');
+  setOcrStatus('Barkod ve etiket yazısı okunuyor...');
 
-  // 1) Yerel Barkod okuma (Android Chrome BarcodeDetector)
   const detectedBarcode = await detectLocalBarcode(ui.labelPreviewImg);
   if (detectedBarcode && !ui.fBarkod.value.trim()) {
     ui.fBarkod.value = detectedBarcode;
   }
 
-  // 2) Cihazda Tesseract.js yüklüyse offline OCR dene
-  const ocrText = await runLocalOcrIfAvailable(file);
+  const ocrText = await runLocalOcrIfAvailable(file, setOcrStatus);
   if (ocrText.trim()) {
     ui.ocrRawInput.value = ocrText.trim();
-    runParserFromTextarea();
+    const parsed = parseLabelText(ocrText);
+    if (detectedBarcode && !parsed.barkod) parsed.barkod = detectedBarcode;
+    await applyParsedToForm(parsed);
+    setOcrStatus(`OCR tamamlandı (${parsed.confidence}% eşleşme). Bilgileri kontrol edip onaylayın.`, 'success');
   } else if (detectedBarcode) {
-    showToast(`Barkod okundu: ${detectedBarcode}. Diğer alanları kontrol edin.`);
+    setOcrStatus(`Barkod okundu (${detectedBarcode}). OCR motoru çevrimdışı/yüklü değilse temel alanları doldurup onaylayın.`, 'warn');
   } else {
-    showToast('Fotoğraf kaydedilmek üzere hazır. OCR metnini girip "Metni Ayrıştır" diyebilirsiniz.');
+    setOcrStatus('Fotoğraf kaydedilmek üzere hazır. Alanları doldurup Adım B’ye geçebilirsiniz.', 'warn');
   }
 }
 
-async function loadSampleIntoForm(key) {
-  const raw = SAMPLE_RAW_TEXTS[key];
+function setOcrStatus(msg, variant = 'info') {
+  if (!msg) {
+    ui.ocrStatusBox.classList.add('hidden');
+    return;
+  }
+  ui.ocrStatusBox.className = `alert ${variant}`;
+  ui.ocrStatusBox.textContent = msg;
+  ui.ocrStatusBox.classList.remove('hidden');
+}
+
+async function loadSampleLibal() {
+  const raw = SAMPLE_RAW_TEXTS.LIBAL_GERCEK;
   ui.ocrRawInput.value = raw;
-  const blob = await photoManager.createSyntheticPhotoBlob(
-    key === 'LIBAL_SEVKIYAT' ? 'SEVKIYAT ETIKETI' : 'PARTI / SKT ETIKETI',
-    raw,
-    key === 'LIBAL_SEVKIYAT' ? '#0284c7' : '#d97706'
-  );
+  const parsed = parseLabelText(raw);
+  const blob = await photoManager.createThermalLabelImageBlob({
+    urunAdi: 'BARDAK YOGURT',
+    adet: 56,
+    firmaAdi: 'LIBAL MAKINA',
+    menu: 'Normal Menu',
+    ogun: 'OGLE',
+    barkod: 'M00008658421',
+    tarih: '14.12.2026',
+    rutKodu: 'CIGLI-4',
+  });
   if (draft.labelPreviewUrl) URL.revokeObjectURL(draft.labelPreviewUrl);
   draft.labelBlob = blob;
   draft.labelPreviewUrl = URL.createObjectURL(blob);
   ui.labelPreviewImg.src = draft.labelPreviewUrl;
   ui.labelPreviewImg.classList.remove('hidden');
-  runParserFromTextarea();
+  await applyParsedToForm(parsed);
+  setOcrStatus('Örnek etiket ayrıştırıldı: BARDAK YOGURT • LIBAL MAKINA • CIGLI-4 • 56 adet', 'success');
 }
 
-function runParserFromTextarea() {
-  const parsed = parseLabelText(ui.ocrRawInput.value);
-  draft.parsed = parsed;
-
-  ui.fTip.value = parsed.tip;
-  ui.fFirma.value = parsed.firmaAdi;
+async function applyParsedToForm(parsed) {
   ui.fUrunAdi.value = parsed.urunAdi;
+  ui.fFirma.value = parsed.firmaAdi;
+  ui.fRut.value = parsed.rutKodu || activeRoute?.name || '';
   ui.fAdet.value = parsed.adet;
-  ui.fUrunKodu.value = parsed.urunKodu;
-  ui.fPartiNo.value = parsed.partiNo;
-  ui.fTarihSkt.value = parsed.tarihSkt;
+  ui.fTarih.value = parsed.tarih;
   ui.fBarkod.value = parsed.barkod;
-  ui.fMenu.value = parsed.menu;
-  ui.fOgun.value = parsed.ogun;
-  ui.fHat.value = parsed.hatLokasyon;
+  ui.fMenu.value = [parsed.menu, parsed.ogun].filter(Boolean).join(' / ');
   ui.fNotlar.value = parsed.notlar;
 
-  ui.detectedTypeBadge.textContent = `${parsed.tip} • %${parsed.confidence}`;
-  ui.detectedTypeBadge.classList.remove('hidden');
+  ui.ocrConfidenceBadge.textContent = `%${parsed.confidence} okundu`;
+  ui.ocrConfidenceBadge.classList.remove('hidden');
 
   if (parsed.warnings.length > 0) {
     ui.parserWarnings.innerHTML = parsed.warnings
       .map((w) => `<div class="alert warn">⚠ ${escapeHtml(w)}</div>`)
       .join('');
   } else {
-    ui.parserWarnings.innerHTML = `<div class="alert success">✓ Alanlar ayrıştırıldı. Kontrol edip Adım B'ye geçebilirsiniz.</div>`;
+    ui.parserWarnings.innerHTML = `<div class="alert success">✓ Ürün, Firma, Rut ve Adet başarıyla çıkarıldı.</div>`;
+  }
+
+  // Otomatik rut ayrımı açıksa ve etiketten rut okunduysa otomatik seç/oluştur
+  if (settings.autoRouteFromLabel !== false && parsed.rutKodu) {
+    const matchedRoute = await localDB.createOrSelectRoute(parsed.rutKodu);
+    await refreshData();
+    activeRoute = matchedRoute;
+    localStorage.setItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID, matchedRoute.id);
+    renderRouteBar();
+    updateResetLabel();
+    showToast(`Otomatik Rut: ${matchedRoute.name}`);
   }
 }
 
 function readFormData() {
   const firmaAdi = normalizeFirmaAdi(ui.fFirma.value);
+  const rutKodu = normalizeRutAdi(ui.fRut.value) || activeRoute?.name || APP_CONFIG.UNKNOWN_ROUTE;
+  const menuParts = ui.fMenu.value.split('/').map((s) => s.trim());
+
   return {
-    tip: ui.fTip.value,
-    firmaAdi,
     urunAdi: ui.fUrunAdi.value.trim(),
+    firmaAdi,
+    rutKodu,
     adet: ui.fAdet.value.trim(),
-    urunKodu: ui.fUrunKodu.value.trim(),
-    partiNo: ui.fPartiNo.value.trim(),
-    tarihSkt: ui.fTarihSkt.value.trim(),
+    tarih: ui.fTarih.value.trim(),
     barkod: ui.fBarkod.value.trim(),
-    menu: ui.fMenu.value.trim(),
-    ogun: ui.fOgun.value.trim(),
-    hatLokasyon: ui.fHat.value.trim(),
+    menu: menuParts[0] || '',
+    ogun: menuParts[1] || '',
     notlar: ui.fNotlar.value.trim(),
     hamMetin: ui.ocrRawInput.value.trim(),
   };
 }
 
-function goToStepB() {
-  if (!activeRoute) return showToast('Önce bir rut seçin.');
+async function goToStepB() {
   const data = readFormData();
-  if (!data.urunAdi && !data.barkod && !draft.labelBlob) {
-    return showToast('Lütfen en azından etiket fotoğrafı, ürün adı veya barkod girin.');
+  if (!data.urunAdi && !data.adet && !draft.labelBlob) {
+    return showToast('Lütfen en azından etiket fotoğrafı, ürün adı veya adet girin.');
   }
+
+  // Kullanıcı rut alanını elle değiştirdiyse ve otomatik rut açıksa hedef rutu hazırla
+  if (settings.autoRouteFromLabel !== false && data.rutKodu) {
+    const targetRoute = await localDB.createOrSelectRoute(data.rutKodu);
+    if (!activeRoute || activeRoute.id !== targetRoute.id) {
+      activeRoute = targetRoute;
+      localStorage.setItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID, targetRoute.id);
+      await refreshData();
+      renderRouteBar();
+    }
+  }
+
+  if (!activeRoute) return showToast('Önce bir rut seçin.');
   ui.fFirma.value = data.firmaAdi;
+  ui.fRut.value = data.rutKodu;
 
   const badgeText = data.firmaAdi === APP_CONFIG.UNKNOWN_COMPANY ? '⚠ FIRMA_BELIRSIZ' : data.firmaAdi;
   ui.stepBSummary.innerHTML = `
-    <strong>${escapeHtml(badgeText)}</strong> — ${escapeHtml(data.urunAdi || '(Ürün adı boş)')}
-    ${data.adet ? `• Adet: <strong>${escapeHtml(data.adet)}</strong>` : ''}
-    ${data.notlar ? `• Not: ${escapeHtml(data.notlar)}` : ''}
+    <strong>${escapeHtml(badgeText)}</strong> • Rut: <strong>${escapeHtml(activeRoute.name)}</strong><br/>
+    ${escapeHtml(data.urunAdi || '(Ürün adı boş)')} ${data.adet ? `— <strong>${escapeHtml(data.adet)} adet</strong>` : ''}
   `;
   renderProductThumbs();
   toggleStep('B');
@@ -391,7 +442,7 @@ async function handleAddSyntheticProductPhoto() {
   const idx = draft.productBlobs.length + 1;
   const blob = await photoManager.createSyntheticPhotoBlob(
     `URUN FOTO #${idx}`,
-    `${data.firmaAdi}\n${data.urunAdi}\nAdet: ${data.adet || '-'}`,
+    `${data.firmaAdi} | ${data.rutKodu}\n${data.urunAdi}\nSayi: ${data.adet || '-'}`,
     '#059669'
   );
   draft.productBlobs.push({ blob, url: URL.createObjectURL(blob) });
@@ -417,61 +468,76 @@ function renderProductThumbs() {
 }
 
 async function saveDraftRecord() {
-  if (!activeRoute) return;
-  const data = readFormData();
-  const recordId = draft.editingRecordId || draft.recordId;
-  let existing = null;
-  if (draft.editingRecordId) {
-    existing = await localDB.getRecord(draft.editingRecordId);
-  }
+  ui.btnSaveRecordFinal.disabled = true;
+  ui.btnSkipProductPhoto.disabled = true;
+  const prevSaveLabel = ui.btnSaveRecordFinal.textContent;
+  ui.btnSaveRecordFinal.textContent = '⏳ Yerel hafızaya kaydediliyor...';
 
-  let etiketFotoId = existing?.etiketFotoId || null;
-  if (draft.labelBlob) {
-    const saved = await photoManager.storePhoto({
-      routeId: activeRoute.id,
-      routeName: activeRoute.name,
-      recordId,
-      firmaAdi: data.firmaAdi,
-      kind: 'etiket',
-      index: 1,
-      fileOrBlob: draft.labelBlob,
-      settings,
+  try {
+    const data = readFormData();
+    let targetRoute = activeRoute;
+    if (settings.autoRouteFromLabel !== false && data.rutKodu) {
+      targetRoute = await localDB.createOrSelectRoute(data.rutKodu);
+      activeRoute = targetRoute;
+      localStorage.setItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID, targetRoute.id);
+    }
+    if (!targetRoute) return;
+
+    const recordId = draft.editingRecordId || draft.recordId;
+    const existing = draft.editingRecordId ? await localDB.getRecord(draft.editingRecordId) : null;
+
+    let etiketFotoId = existing?.etiketFotoId || null;
+    if (draft.labelBlob) {
+      const saved = await photoManager.storePhoto({
+        routeId: targetRoute.id,
+        routeName: targetRoute.name,
+        recordId,
+        firmaAdi: data.firmaAdi,
+        kind: 'etiket',
+        index: 1,
+        fileOrBlob: draft.labelBlob,
+        settings,
+      });
+      etiketFotoId = saved.id;
+    }
+
+    const urunFotoIds = existing ? [...(existing.urunFotoIds || [])] : [];
+    for (let i = 0; i < draft.productBlobs.length; i++) {
+      const saved = await photoManager.storePhoto({
+        routeId: targetRoute.id,
+        routeName: targetRoute.name,
+        recordId,
+        firmaAdi: data.firmaAdi,
+        kind: 'urun',
+        index: urunFotoIds.length + 1,
+        fileOrBlob: draft.productBlobs[i].blob,
+        settings,
+      });
+      urunFotoIds.push(saved.id);
+    }
+
+    await localDB.saveRecord({
+      ...existing,
+      ...data,
+      id: recordId,
+      routeId: targetRoute.id,
+      etiketFotoId,
+      urunFotoIds,
+      sadeceEtiket: draft.sadeceEtiket || urunFotoIds.length === 0,
+      onaylandi: true,
+      createdAt: existing?.createdAt || new Date().toISOString(),
     });
-    etiketFotoId = saved.id;
+
+    await refreshData();
+    renderRouteBar();
+    resetDraftForm();
+    toggleStep('A');
+    showToast(`Kaydedildi → ${targetRoute.name} / ${data.firmaAdi}`);
+  } finally {
+    ui.btnSaveRecordFinal.disabled = false;
+    ui.btnSkipProductPhoto.disabled = false;
+    ui.btnSaveRecordFinal.textContent = prevSaveLabel;
   }
-
-  const urunFotoIds = existing ? [...(existing.urunFotoIds || [])] : [];
-  for (let i = 0; i < draft.productBlobs.length; i++) {
-    const saved = await photoManager.storePhoto({
-      routeId: activeRoute.id,
-      routeName: activeRoute.name,
-      recordId,
-      firmaAdi: data.firmaAdi,
-      kind: 'urun',
-      index: urunFotoIds.length + 1,
-      fileOrBlob: draft.productBlobs[i].blob,
-      settings,
-    });
-    urunFotoIds.push(saved.id);
-  }
-
-  await localDB.saveRecord({
-    ...existing,
-    ...data,
-    id: recordId,
-    routeId: activeRoute.id,
-    etiketFotoId,
-    urunFotoIds,
-    sadeceEtiket: draft.sadeceEtiket || urunFotoIds.length === 0,
-    onaylandi: true,
-    createdAt: existing?.createdAt || new Date().toISOString(),
-  });
-
-  await refreshActiveRouteData();
-  renderRouteBar();
-  resetDraftForm();
-  toggleStep('A');
-  showToast(`Kayıt yerelde saklandı (${data.firmaAdi}).`);
 }
 
 function resetDraftForm() {
@@ -483,21 +549,31 @@ function resetDraftForm() {
   ui.labelPreviewImg.src = '';
   ui.ocrRawInput.value = '';
   ui.parserWarnings.innerHTML = '';
-  ui.detectedTypeBadge.classList.add('hidden');
-  [
-    'fFirma', 'fUrunAdi', 'fAdet', 'fUrunKodu', 'fPartiNo',
-    'fTarihSkt', 'fBarkod', 'fMenu', 'fOgun', 'fHat', 'fNotlar',
-  ].forEach((id) => {
+  ui.ocrConfidenceBadge.classList.add('hidden');
+  setOcrStatus('');
+  ['fUrunAdi', 'fFirma', 'fRut', 'fAdet', 'fTarih', 'fBarkod', 'fMenu', 'fNotlar'].forEach((id) => {
     ui[id].value = '';
   });
-  ui.fTip.value = 'SEVKIYAT';
   ui.productThumbGrid.innerHTML = '';
 }
 
 function renderGroups() {
+  // Tüm rutların özet chip listesi
+  ui.routeOverviewList.innerHTML = '';
+  for (const r of routes) {
+    const rRecords = allRecords.filter((rec) => rec.routeId === r.id);
+    const totalAdet = rRecords.reduce((s, rec) => s + (typeof rec.adet === 'number' ? rec.adet : 0), 0);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `route-chip-btn ${activeRoute?.id === r.id ? 'active' : ''}`;
+    btn.textContent = `${r.name}: ${rRecords.length} kayıt / ${totalAdet} adet`;
+    btn.addEventListener('click', () => selectRouteById(r.id));
+    ui.routeOverviewList.appendChild(btn);
+  }
+
   const summary = computeRouteSummary(routeRecords);
   ui.groupsStats.innerHTML = `
-    <div class="stat-box"><div class="stat-val">${summary.firmaSayisi}</div><div class="stat-label">Firma Grubu</div></div>
+    <div class="stat-box"><div class="stat-val">${summary.firmaSayisi}</div><div class="stat-label">${escapeHtml(activeRoute?.name || '')} Firma</div></div>
     <div class="stat-box"><div class="stat-val">${summary.kayitSayisi}</div><div class="stat-label">Toplam Kayıt</div></div>
     <div class="stat-box"><div class="stat-val">${summary.toplamAdet}</div><div class="stat-label">Toplam Adet</div></div>
     <div class="stat-box"><div class="stat-val">${summary.eksikUrunFotoSayisi}</div><div class="stat-label">Ürün Foto Eksik</div></div>
@@ -506,8 +582,8 @@ function renderGroups() {
   if (summary.gruplar.length === 0) {
     ui.companyGroupsContainer.innerHTML = `
       <div class="card muted" style="text-align:center;">
-        Bu rut için henüz kayıt yok. <strong>Çekim</strong> sekmesinden başlayabilir veya
-        <strong>Ayarlar</strong> sekmesinden örnek kayıtları yükleyebilirsiniz.
+        <strong>${escapeHtml(activeRoute?.name || 'Bu rut')}</strong> için henüz kayıt yok.
+        Çekim sekmesinden etiket okutup ekleyebilirsiniz.
       </div>
     `;
     return;
@@ -540,7 +616,7 @@ function renderGroups() {
         <div class="record-top">
           <div>
             <div class="record-title">${escapeHtml(rec.urunAdi || '(Ürün adı yok)')}</div>
-            <div class="small muted">${escapeHtml(rec.id)} • ${escapeHtml(rec.tip)}</div>
+            <div class="small muted">Rut: <strong>${escapeHtml(rec.rutKodu || activeRoute?.name || '-')}</strong> • ${escapeHtml(rec.id)}</div>
           </div>
           <span class="badge ${rec.urunFotoIds.length > 0 ? 'sent' : 'warn'}">
             ${rec.etiketFotoId ? 'Etiket ✓' : 'Etiket -'} / Ürün: ${rec.urunFotoIds.length}
@@ -548,13 +624,8 @@ function renderGroups() {
         </div>
         <div class="record-details">
           ${rec.adet !== null ? `<span>Adet: <strong>${rec.adet}</strong></span>` : ''}
-          ${rec.urunKodu ? `<span>Kod: ${escapeHtml(rec.urunKodu)}</span>` : ''}
-          ${rec.partiNo ? `<span>Parti: ${escapeHtml(rec.partiNo)}</span>` : ''}
-          ${rec.tarihSkt ? `<span>SKT/Tarih: ${escapeHtml(rec.tarihSkt)}</span>` : ''}
+          ${rec.tarih ? `<span>Tarih: ${escapeHtml(rec.tarih)}</span>` : ''}
           ${rec.barkod ? `<span>Barkod: ${escapeHtml(rec.barkod)}</span>` : ''}
-          ${rec.menu ? `<span>Menü: ${escapeHtml(rec.menu)}</span>` : ''}
-          ${rec.ogun ? `<span>Öğün: ${escapeHtml(rec.ogun)}</span>` : ''}
-          ${rec.hatLokasyon ? `<span>Hat: ${escapeHtml(rec.hatLokasyon)}</span>` : ''}
           ${rec.notlar ? `<span>Not: <strong>${escapeHtml(rec.notlar)}</strong></span>` : ''}
           ${rec.sadeceEtiket ? `<span class="badge warn">Sadece etiket</span>` : ''}
         </div>
@@ -567,7 +638,7 @@ function renderGroups() {
       recEl.querySelector('[data-edit]').addEventListener('click', () => loadRecordForEdit(rec));
       recEl.querySelector('[data-del]').addEventListener('click', async () => {
         await localDB.deleteRecord(rec.id);
-        await refreshActiveRouteData();
+        await refreshData();
         renderRouteBar();
         renderGroups();
         showToast('Kayıt silindi.');
@@ -584,18 +655,14 @@ function loadRecordForEdit(rec) {
   draft.editingRecordId = rec.id;
   draft.recordId = rec.id;
   ui.ocrRawInput.value = rec.hamMetin || '';
-  ui.fTip.value = rec.tip;
-  ui.fFirma.value = rec.firmaAdi;
   ui.fUrunAdi.value = rec.urunAdi;
+  ui.fFirma.value = rec.firmaAdi;
+  ui.fRut.value = rec.rutKodu || activeRoute?.name || '';
   ui.fAdet.value = rec.adet ?? '';
-  ui.fUrunKodu.value = rec.urunKodu;
-  ui.fPartiNo.value = rec.partiNo;
-  ui.fTarihSkt.value = rec.tarihSkt;
-  ui.fBarkod.value = rec.barkod;
-  ui.fMenu.value = rec.menu;
-  ui.fOgun.value = rec.ogun;
-  ui.fHat.value = rec.hatLokasyon;
-  ui.fNotlar.value = rec.notlar;
+  ui.fTarih.value = rec.tarih || '';
+  ui.fBarkod.value = rec.barkod || '';
+  ui.fMenu.value = [rec.menu, rec.ogun].filter(Boolean).join(' / ');
+  ui.fNotlar.value = rec.notlar || '';
   switchTab('capture');
   toggleStep('A');
   showToast(`Düzenleniyor: ${rec.id}`);
@@ -608,8 +675,8 @@ async function renderSendPanel() {
   ui.sendSummaryStats.innerHTML = `
     <div class="stat-box"><div class="stat-val">${summary.firmaSayisi}</div><div class="stat-label">Firma</div></div>
     <div class="stat-box"><div class="stat-val">${summary.kayitSayisi}</div><div class="stat-label">Kayıt</div></div>
+    <div class="stat-box"><div class="stat-val">${summary.toplamAdet}</div><div class="stat-label">Toplam Adet</div></div>
     <div class="stat-box"><div class="stat-val">${summary.etiketFotoSayisi + summary.urunFotoSayisi}</div><div class="stat-label">Fotoğraf</div></div>
-    <div class="stat-box"><div class="stat-val">${summary.eksikUrunFotoSayisi}</div><div class="stat-label">Eksik Ürün Foto</div></div>
   `;
 
   ui.waMessagePreview.textContent = buildWhatsAppSummaryMessage({
@@ -631,7 +698,7 @@ async function renderSendPanel() {
             <span class="badge sent">Gönderildi (${formatDisplayDateTime(d.sentAt)})</span>
           </div>
           <div class="small muted" style="margin-top:4px;">
-            ${d.firmaSayisi} firma • ${d.kayitSayisi} kayıt • ${d.toplamAdet} adet • Eksik ürün foto: ${d.eksikUrunFotoSayisi}
+            ${d.firmaSayisi} firma • ${d.kayitSayisi} kayıt • ${d.toplamAdet} adet
           </div>
         </div>
       `
@@ -665,7 +732,7 @@ async function handleBuildAndSend() {
       exportPackage: pkg,
     });
 
-    await refreshActiveRouteData();
+    await refreshData();
     renderRouteBar();
     renderSendPanel();
 
@@ -744,32 +811,36 @@ async function handleGuardedReset() {
   ui.resetFeedback.innerHTML = `<div class="alert success">✓ ${escapeHtml(res.message)}</div>`;
   ui.resetCheckbox.checked = false;
   ui.resetConfirmInput.value = '';
-  await refreshActiveRouteData();
+  await refreshData();
   renderRouteBar();
   renderGroups();
   renderSendPanel();
   showToast(res.message);
 }
 
-async function loadDemoRecordsIntoActiveRoute() {
-  if (!activeRoute) return;
-
-  // 1) LIBAL MAKINA (Sevkiyat + 1 ürün fotosu)
-  const libalParsed = parseLabelText(SAMPLE_RAW_TEXTS.LIBAL_SEVKIYAT);
+async function loadDemoRecords() {
+  // 1) CIGLI-4 / LIBAL MAKINA (56 adet)
+  const libalParsed = parseLabelText(SAMPLE_RAW_TEXTS.LIBAL_GERCEK);
+  const routeCigli = await localDB.createOrSelectRoute(libalParsed.rutKodu || 'CIGLI-4');
   const id1 = generateRecordId();
-  const libalEtiket = await photoManager.createSyntheticPhotoBlob(
-    'SEVKIYAT - LIBAL MAKINA',
-    SAMPLE_RAW_TEXTS.LIBAL_SEVKIYAT,
-    '#0284c7'
-  );
+  const libalEtiket = await photoManager.createThermalLabelImageBlob({
+    urunAdi: 'BARDAK YOGURT',
+    adet: 56,
+    firmaAdi: 'LIBAL MAKINA',
+    menu: 'Normal Menu',
+    ogun: 'OGLE',
+    barkod: 'M00008658421',
+    tarih: '14.12.2026',
+    rutKodu: 'CIGLI-4',
+  });
   const libalUrun = await photoManager.createSyntheticPhotoBlob(
     'URUN / KASA FOTO',
     'BARDAK YOGURT\n56 ADET\nLIBAL MAKINA\nCIGLI-4',
     '#059669'
   );
   const p1e = await photoManager.storePhoto({
-    routeId: activeRoute.id,
-    routeName: activeRoute.name,
+    routeId: routeCigli.id,
+    routeName: routeCigli.name,
     recordId: id1,
     firmaAdi: libalParsed.firmaAdi,
     kind: 'etiket',
@@ -778,8 +849,8 @@ async function loadDemoRecordsIntoActiveRoute() {
     settings,
   });
   const p1u = await photoManager.storePhoto({
-    routeId: activeRoute.id,
-    routeName: activeRoute.name,
+    routeId: routeCigli.id,
+    routeName: routeCigli.name,
     recordId: id1,
     firmaAdi: libalParsed.firmaAdi,
     kind: 'urun',
@@ -790,44 +861,42 @@ async function loadDemoRecordsIntoActiveRoute() {
   await localDB.saveRecord({
     ...libalParsed,
     id: id1,
-    routeId: activeRoute.id,
+    routeId: routeCigli.id,
     etiketFotoId: p1e.id,
     urunFotoIds: [p1u.id],
     sadeceEtiket: false,
   });
 
-  // 2) SUZME PEYNIR 25 GR (Parti/SKT -> FIRMA_BELIRSIZ, sadece etiket)
-  const suzmeParsed = parseLabelText(SAMPLE_RAW_TEXTS.SUZME_PARTI_SKT);
+  // 2) CIGLI-4 / FIRMA_BELIRSIZ örnek kayıt
+  const noFirmaParsed = parseLabelText(SAMPLE_RAW_TEXTS.CIGLI_FIRMA_BOS);
   const id2 = `${generateRecordId()}B`;
-  const suzmeEtiket = await photoManager.createSyntheticPhotoBlob(
-    'PARTI / SKT ETIKETI',
-    SAMPLE_RAW_TEXTS.SUZME_PARTI_SKT,
-    '#d97706'
-  );
+  const e2 = await photoManager.createSyntheticPhotoBlob('ETIKET (FIRMA YOK)', SAMPLE_RAW_TEXTS.CIGLI_FIRMA_BOS, '#d97706');
   const p2e = await photoManager.storePhoto({
-    routeId: activeRoute.id,
-    routeName: activeRoute.name,
+    routeId: routeCigli.id,
+    routeName: routeCigli.name,
     recordId: id2,
-    firmaAdi: suzmeParsed.firmaAdi,
+    firmaAdi: noFirmaParsed.firmaAdi,
     kind: 'etiket',
     index: 1,
-    fileOrBlob: suzmeEtiket,
+    fileOrBlob: e2,
     settings,
   });
   await localDB.saveRecord({
-    ...suzmeParsed,
+    ...noFirmaParsed,
     id: id2,
-    routeId: activeRoute.id,
+    routeId: routeCigli.id,
     etiketFotoId: p2e.id,
     urunFotoIds: [],
     sadeceEtiket: true,
   });
 
-  await refreshActiveRouteData();
+  activeRoute = routeCigli;
+  localStorage.setItem(APP_CONFIG.STORAGE_KEYS.ACTIVE_ROUTE_ID, routeCigli.id);
+  await refreshData();
   renderRouteBar();
   renderGroups();
   renderSendPanel();
-  showToast('Örnek kayıtlar yüklendi (LIBAL MAKINA + FIRMA_BELIRSIZ).');
+  showToast('Örnek kayıtlar CIGLI-4 rutuna yüklendi.');
 }
 
 function escapeHtml(str) {

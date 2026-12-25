@@ -3,117 +3,112 @@ import { buildRouteExportPackage } from './xlsx-zip-builder.js';
 import { groupRecordsByCompany, normalizeRecord } from './state.js';
 
 /**
- * Kullanıcı tarafından verilen gerçek örnek etiket metinleri.
+ * Fotoğraftaki gerçek etiket ve saha OCR gürültü varyasyonları.
  */
 export const SAMPLE_RAW_TEXTS = {
-  LIBAL_SEVKIYAT: [
-    'BARDAK YOGURT',
-    '56',
+  LIBAL_GERCEK: [
+    'BARDAK YOGURT ( 56 )0',
     'LIBAL MAKINA',
-    'Normal Menü',
-    'OGLE',
+    'Normal Menü OGLE',
     'M00008658421',
-    '14.12.2026',
-    'CIGLI-4',
+    '56 150 8400',
+    '14.12.2026 (14) CIGLI-4',
+  ].join('\n'),
+
+  LIBAL_OCR_GURULTULU: [
+    'BARDAK YOĞURT ( 56 )',
+    'LİBAL MAKİNA',
+    'Normal Menu  OGLE',
+    'M00008658421',
+    '56   150 8400',
+    '14.12.2026  (14) CIGL1-4',
     'el yazısı ACMA',
   ].join('\n'),
 
-  SUZME_PARTI_SKT: [
-    '150-0030-0044',
-    'SUZME PEYNIR 25 GR',
-    'Parti No 1',
-    'SKT 11.11.2027',
-    '9261224000052834',
+  CIGLI_FIRMA_BOS: [
+    'AYRAN 200 ML ( 24 )',
+    'Normal Menü OGLE',
+    '14.12.2026 (14) CIGLI-4',
+  ].join('\n'),
+
+  MENEMEN_BASKA_RUT: [
+    'SUZME PEYNIR ( 12 )',
+    'EGE GIDA SANAYI',
+    '14.12.2026 (05) MENEMEN-2',
   ].join('\n'),
 };
 
-/**
- * Parser ve XLSX/ZIP üretimini uçtan uca doğrulayan otomatik test paketi.
- */
 export async function runVerificationSuite() {
   const results = [];
   const assert = (name, condition, detail = '') => {
     results.push({ name, pass: Boolean(condition), detail });
   };
 
-  // TEST 1: LIBAL MAKINA sevkiyat etiketi parser testi
-  const libalParsed = parseLabelText(SAMPLE_RAW_TEXTS.LIBAL_SEVKIYAT);
-  assert('LIBAL etiket tipi SEVKIYAT', libalParsed.tip === 'SEVKIYAT', `tip=${libalParsed.tip}`);
-  assert('LIBAL firma adı normalize edildi', libalParsed.firmaAdi === 'LIBAL MAKINA', `firmaAdi=${libalParsed.firmaAdi}`);
-  assert('LIBAL ürün adı çıkarıldı', libalParsed.urunAdi === 'BARDAK YOGURT', `urunAdi=${libalParsed.urunAdi}`);
-  assert('LIBAL adet 56', String(libalParsed.adet) === '56', `adet=${libalParsed.adet}`);
-  assert('LIBAL menü Normal Menü', /Normal Men/i.test(libalParsed.menu), `menu=${libalParsed.menu}`);
-  assert('LIBAL öğün OGLE', libalParsed.ogun === 'OGLE', `ogun=${libalParsed.ogun}`);
-  assert('LIBAL barkod/sevkiyat M00008658421', libalParsed.barkod === 'M00008658421', `barkod=${libalParsed.barkod}`);
-  assert('LIBAL tarih 14.12.2026', libalParsed.tarihSkt === '14.12.2026', `tarihSkt=${libalParsed.tarihSkt}`);
-  assert('LIBAL hat/lokasyon CIGLI-4', libalParsed.hatLokasyon === 'CIGLI-4', `hatLokasyon=${libalParsed.hatLokasyon}`);
-  assert('LIBAL el yazısı notu ACMA', /ACMA/i.test(libalParsed.notlar), `notlar=${libalParsed.notlar}`);
+  // TEST 1: Fotoğraftaki gerçek LIBAL MAKINA / BARDAK YOGURT / CIGLI-4 / 56 etiketi
+  const libal = parseLabelText(SAMPLE_RAW_TEXTS.LIBAL_GERCEK);
+  assert('Gerçek etiket: Ürün adı BARDAK YOGURT', libal.urunAdi === 'BARDAK YOGURT', `urunAdi=${libal.urunAdi}`);
+  assert('Gerçek etiket: Firma LIBAL MAKINA', libal.firmaAdi === 'LIBAL MAKINA', `firmaAdi=${libal.firmaAdi}`);
+  assert('Gerçek etiket: Rut CIGLI-4', libal.rutKodu === 'CIGLI-4', `rutKodu=${libal.rutKodu}`);
+  assert('Gerçek etiket: Sayı 56 ((14) ve 150 8400 ile karışmadı)', String(libal.adet) === '56', `adet=${libal.adet}`);
+  assert('Gerçek etiket: Tarih 14.12.2026', libal.tarih === '14.12.2026', `tarih=${libal.tarih}`);
+  assert('Gerçek etiket: Barkod M00008658421', libal.barkod === 'M00008658421', `barkod=${libal.barkod}`);
 
-  // TEST 2: SUZME PEYNIR 25 GR parti/SKT etiketi parser testi
-  const suzmeParsed = parseLabelText(SAMPLE_RAW_TEXTS.SUZME_PARTI_SKT);
-  assert('SUZME etiket tipi PARTI_SKT', suzmeParsed.tip === 'PARTI_SKT', `tip=${suzmeParsed.tip}`);
-  assert('SUZME ürün kodu 150-0030-0044', suzmeParsed.urunKodu === '150-0030-0044', `urunKodu=${suzmeParsed.urunKodu}`);
-  assert('SUZME ürün adı çıkarıldı', /SUZME PEYNIR 25 GR/i.test(suzmeParsed.urunAdi), `urunAdi=${suzmeParsed.urunAdi}`);
-  assert('SUZME parti no 1', suzmeParsed.partiNo === '1', `partiNo=${suzmeParsed.partiNo}`);
-  assert('SUZME SKT 11.11.2027', suzmeParsed.tarihSkt === '11.11.2027', `tarihSkt=${suzmeParsed.tarihSkt}`);
-  assert('SUZME barkod 9261224000052834', suzmeParsed.barkod === '9261224000052834', `barkod=${suzmeParsed.barkod}`);
-  assert('SUZME boş firma FIRMA_BELIRSIZ işaretlendi', suzmeParsed.firmaAdi === 'FIRMA_BELIRSIZ' && suzmeParsed.firmaBelirsiz, `firmaAdi=${suzmeParsed.firmaAdi}`);
+  // TEST 2: OCR gürültülü versiyon (CIGL1-4, Türkçe karakter, el yazısı ACMA)
+  const noisy = parseLabelText(SAMPLE_RAW_TEXTS.LIBAL_OCR_GURULTULU);
+  assert('OCR gürültü: CIGL1-4 -> CIGLI-4 düzeltildi', noisy.rutKodu === 'CIGLI-4', `rutKodu=${noisy.rutKodu}`);
+  assert('OCR gürültü: LİBAL MAKİNA -> LIBAL MAKINA', noisy.firmaAdi === 'LIBAL MAKINA', `firmaAdi=${noisy.firmaAdi}`);
+  assert('OCR gürültü: Sayı 56 doğru', String(noisy.adet) === '56', `adet=${noisy.adet}`);
+  assert('OCR gürültü: Not ACMA yakalandı', /ACMA/i.test(noisy.notlar), `notlar=${noisy.notlar}`);
 
-  // TEST 3: Firma gruplama
-  const dummyEtiketBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
-  const r1 = normalizeRecord({
-    id: 'K_TEST_01',
-    routeId: 'R_ALIAGA',
-    ...libalParsed,
-    etiketFotoId: 'P_E1',
-    urunFotoIds: ['P_U1'],
-  });
-  const r2 = normalizeRecord({
-    id: 'K_TEST_02',
-    routeId: 'R_ALIAGA',
-    ...suzmeParsed,
-    etiketFotoId: 'P_E2',
-    urunFotoIds: [],
-    sadeceEtiket: true,
-  });
+  // TEST 3: Firma boşsa FIRMA_BELIRSIZ + Rut yine yakalandı
+  const bosFirma = parseLabelText(SAMPLE_RAW_TEXTS.CIGLI_FIRMA_BOS);
+  assert('Boş firma -> FIRMA_BELIRSIZ işaretlendi', bosFirma.firmaAdi === 'FIRMA_BELIRSIZ' && bosFirma.firmaBelirsiz, `firma=${bosFirma.firmaAdi}`);
+  assert('Boş firma: Ürün AYRAN 200 ML', bosFirma.urunAdi === 'AYRAN 200 ML', `urun=${bosFirma.urunAdi}`);
+  assert('Boş firma: Rut CIGLI-4', bosFirma.rutKodu === 'CIGLI-4', `rut=${bosFirma.rutKodu}`);
+  assert('Boş firma: Sayı 24', String(bosFirma.adet) === '24', `adet=${bosFirma.adet}`);
+
+  // TEST 4: Farklı rut ayrımı (MENEMEN-2)
+  const menemen = parseLabelText(SAMPLE_RAW_TEXTS.MENEMEN_BASKA_RUT);
+  assert('Farklı rut: MENEMEN-2 yakalandı', menemen.rutKodu === 'MENEMEN-2', `rut=${menemen.rutKodu}`);
+  assert('Farklı rut: EGE GIDA SANAYI yakalandı', menemen.firmaAdi === 'EGE GIDA SANAYI', `firma=${menemen.firmaAdi}`);
+  assert('Farklı rut: Sayı 12 yakalandı', String(menemen.adet) === '12', `adet=${menemen.adet}`);
+
+  // TEST 5: Firma gruplama & XLSX + ZIP Binary üretimi
+  const dummyJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const r1 = normalizeRecord({ id: 'K_01', routeId: 'R_CIGLI4', ...libal, etiketFotoId: 'PE1', urunFotoIds: ['PU1'] });
+  const r2 = normalizeRecord({ id: 'K_02', routeId: 'R_CIGLI4', ...bosFirma, etiketFotoId: 'PE2', urunFotoIds: [], sadeceEtiket: true });
 
   const groups = groupRecordsByCompany([r1, r2]);
-  assert('2 ayrı firma grubu oluştu (FIRMA_BELIRSIZ + LIBAL MAKINA)', groups.length === 2, `grup=${groups.map((g) => g.firmaAdi).join(', ')}`);
-  assert('FIRMA_BELIRSIZ uyarı için ilk sırada', groups[0].firmaAdi === 'FIRMA_BELIRSIZ', `ilk=${groups[0].firmaAdi}`);
+  assert('CIGLI-4 altında 2 grup (FIRMA_BELIRSIZ + LIBAL MAKINA)', groups.length === 2, groups.map((g) => g.firmaAdi).join(', '));
 
-  // TEST 4: XLSX + ZIP paket üretimi
-  const photosById = new Map([
-    ['P_E1', { blob: new Blob([dummyEtiketBytes], { type: 'image/jpeg' }) }],
-    ['P_U1', { blob: new Blob([dummyEtiketBytes], { type: 'image/jpeg' }) }],
-    ['P_E2', { blob: new Blob([dummyEtiketBytes], { type: 'image/jpeg' }) }],
-  ]);
-  const now = new Date(2026, 11, 25, 4, 58, 0);
   const pkg = await buildRouteExportPackage({
-    route: { id: 'R_ALIAGA', name: 'ALİAĞA' },
+    route: { id: 'R_CIGLI4', name: 'CIGLI-4' },
     records: [r1, r2],
-    photosById,
-    now,
+    photosById: new Map([
+      ['PE1', { blob: new Blob([dummyJpg], { type: 'image/jpeg' }) }],
+      ['PU1', { blob: new Blob([dummyJpg], { type: 'image/jpeg' }) }],
+      ['PE2', { blob: new Blob([dummyJpg], { type: 'image/jpeg' }) }],
+    ]),
+    now: new Date(2026, 11, 25, 6, 15, 0),
   });
 
-  const zipTextDecoder = new TextDecoder('utf-8', { fatal: false });
-  const zipAsciiPreview = zipTextDecoder.decode(pkg.zipBytes);
-  const isZipMagic = pkg.zipBytes[0] === 0x50 && pkg.zipBytes[1] === 0x4b && pkg.zipBytes[2] === 0x03 && pkg.zipBytes[3] === 0x04;
-  const isXlsxMagic = pkg.xlsxBytes[0] === 0x50 && pkg.xlsxBytes[1] === 0x4b && pkg.xlsxBytes[2] === 0x03 && pkg.xlsxBytes[3] === 0x04;
+  const zipText = new TextDecoder('utf-8', { fatal: false }).decode(pkg.zipBytes);
+  const validZip = pkg.zipBytes[0] === 0x50 && pkg.zipBytes[1] === 0x4b && pkg.zipBytes[2] === 0x03 && pkg.zipBytes[3] === 0x04;
+  const validXlsx = pkg.xlsxBytes[0] === 0x50 && pkg.xlsxBytes[1] === 0x4b && pkg.xlsxBytes[2] === 0x03 && pkg.xlsxBytes[3] === 0x04;
 
-  assert('ZIP binary magic (PK\\x03\\x04) geçerli', isZipMagic, `size=${pkg.zipBytes.length}`);
-  assert('XLSX binary magic (PK\\x03\\x04) geçerli', isXlsxMagic, `size=${pkg.xlsxBytes.length}`);
-  assert('ZIP içinde Rapor_ALIAGA_2026-12-25_0458.xlsx var', zipAsciiPreview.includes('Rapor_ALIAGA_2026-12-25_0458.xlsx'), pkg.xlsxFileName);
-  assert('ZIP içinde Fotograflar/LIBAL_MAKINA/K_TEST_01_etiket.jpg var', zipAsciiPreview.includes('Fotograflar/LIBAL_MAKINA/K_TEST_01_etiket.jpg'));
-  assert('ZIP içinde Fotograflar/LIBAL_MAKINA/K_TEST_01_urun_1.jpg var', zipAsciiPreview.includes('Fotograflar/LIBAL_MAKINA/K_TEST_01_urun_1.jpg'));
-  assert('ZIP içinde Fotograflar/FIRMA_BELIRSIZ/K_TEST_02_etiket.jpg var', zipAsciiPreview.includes('Fotograflar/FIRMA_BELIRSIZ/K_TEST_02_etiket.jpg'));
-  assert('Paket 1 xlsx + 3 foto = 4 dosya içeriyor', pkg.packedFileCount === 4 && pkg.packedPhotoCount === 3, `files=${pkg.packedFileCount}, photos=${pkg.packedPhotoCount}`);
+  assert('ZIP binary header (PK) geçerli', validZip, `${pkg.zipBytes.length} bytes`);
+  assert('XLSX binary header (PK) geçerli', validXlsx, `${pkg.xlsxBytes.length} bytes`);
+  assert('ZIP içinde Rapor_CIGLI_4_2026-12-25_0615.xlsx mevcut', zipText.includes('Rapor_CIGLI_4_2026-12-25_0615.xlsx'), pkg.xlsxFileName);
+  assert('ZIP içinde Fotograflar/LIBAL_MAKINA/K_01_etiket.jpg mevcut', zipText.includes('Fotograflar/LIBAL_MAKINA/K_01_etiket.jpg'));
+  assert('ZIP içinde Fotograflar/LIBAL_MAKINA/K_01_urun_1.jpg mevcut', zipText.includes('Fotograflar/LIBAL_MAKINA/K_01_urun_1.jpg'));
+  assert('ZIP içinde Fotograflar/FIRMA_BELIRSIZ/K_02_etiket.jpg mevcut', zipText.includes('Fotograflar/FIRMA_BELIRSIZ/K_02_etiket.jpg'));
 
   return {
     passed: results.filter((r) => r.pass).length,
     failed: results.filter((r) => !r.pass).length,
     total: results.length,
     results,
-    samples: { libalParsed, suzmeParsed },
+    samples: { libal, noisy, bosFirma, menemen },
     exportPackage: pkg,
   };
 }

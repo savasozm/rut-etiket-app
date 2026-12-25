@@ -1,27 +1,23 @@
-import { APP_CONFIG, LABEL_TYPES } from './config.js';
-import { foldTurkish, normalizeFirmaAdi } from './state.js';
+import { APP_CONFIG } from './config.js';
+import { foldTurkish, normalizeFirmaAdi, normalizeRutAdi } from './state.js';
 
 const OGUN_KEYWORDS = ['KAHVALTI', 'SABAH', 'OGLE', 'AKSAM', 'GECE', 'ARA OGUN', 'SAHUR', 'IFTAR'];
 const MENU_REGEX = /\b(NORMAL\s+MENU|DIABET\s+MENU|DIYET\s+MENU|VEJETARYEN\s+MENU|REJIM\s+MENU|OZEL\s+MENU|[A-ZÇĞİÖŞÜ]+\s+MEN[UÜ])\b/i;
 const DATE_REGEX = /\b(0?[1-9]|[12][0-9]|3[01])[./-](0?[1-9]|1[0-2])[./-](20\d{2})\b/;
-const PRODUCT_CODE_REGEX = /\b\d{3}-\d{4}-\d{4}\b/;
 const SHIPMENT_CODE_REGEX = /\bM\d{8,14}\b/i;
 const LONG_BARCODE_REGEX = /\b\d{12,20}\b/;
-const PARTI_REGEX = /PART[Iİ]\s*(?:NO|NUMARASI|#|:|\.)*\s*([A-Z0-9-]+)/i;
-const SKT_REGEX = /(?:SKT|S\.K\.T\.?|TETT|SON\s+KULLANMA(?:\s+TAR[Iİ]H[Iİ])?)\s*[:\-]?\s*((?:0?[1-9]|[12][0-9]|3[01])[./-](?:0?[1-9]|1[0-2])[./-](?:20\d{2}))/i;
-const HAT_LOKASYON_REGEX = /\b([A-ZÇĞİÖŞÜ]{3,}-\d{1,3})\b/;
-const HANDWRITTEN_NOTE_REGEX = /(?:EL\s*YAZISI|NOT|ACIKLAMA|AÇIKLAMA)\s*[:\-]\s*(.+)$/i;
+const RUT_CODE_REGEX = /\b([A-Z]{3,})\s*[-]\s*(\d{1,3})\b/;
+const RUT_AFTER_SEQ_REGEX = /\(\s*\d{1,3}\s*\)\s*([A-Z]{3,}\s*[-\s]?\s*\d{1,3})\b/;
+const PAREN_COUNT_REGEX = /\(\s*(\d{1,5})\s*\)/;
+const LEADING_COUNT_PAIR_REGEX = /^\s*(\d{1,5})\s+\d{2,4}\s+\d{3,5}\s*$/;
 
-const COMPANY_SUFFIX_REGEX = /\b(MAKINA|MAKİNA|GIDA|INSAAT|İNŞAAT|SANAYI|SANAYİ|TICARET|TİCARET|LTD|A\.?S\.?|STI|ŞTİ|LOJISTIK|LOJİSTİK|OTOMOTIV|OTOMOTİV|METAL|PLASTIK|PLASTİK|TEKSTIL|TEKSTİL|ENERJI|ENERJİ|MUHENDISLIK|MÜHENDİSLİK|KOZMETIK|KOZMETİK|YAPI|TARIM|KIMYA|KİMYA|ELEKTRIK|ELEKTRİK)\b/i;
+const COMPANY_SUFFIX_REGEX = /\b(MAKINA|MAKİNA|GIDA|INSAAT|İNŞAAT|SANAYI|SANAYİ|TICARET|TİCARET|LTD|A\.?S\.?|STI|ŞTİ|LOJISTIK|LOJİSTİK|OTOMOTIV|OTOMOTİV|METAL|PLASTIK|PLASTİK|TEKSTIL|TEKSTİL|ENERJI|ENERJİ|MUHENDISLIK|MÜHENDİSLİK|KOZMETIK|KOZMETİK|YAPI|TARIM|KIMYA|KİMYA|ELEKTRIK|ELEKTRİK|HASTANE|FABRIKA|FABRİKA|OKUL|YURT|OTEL|HOLDING|GROUP|GRUP|MERKEZ|SUBE|ŞUBE|ISLETMESI|İŞLETMESİ|BELEDIYE|BELEDİYE)\b/i;
 
-const KNOWN_PRODUCT_NOISE = new Set([
-  'PARTI', 'PARTİ', 'SKT', 'TETT', 'NORMAL', 'MENU', 'MENÜ', 'OGLE', 'ÖĞLE',
-  'AKSAM', 'AKŞAM', 'SABAH', 'KAHVALTI', 'GECE', 'ADET', 'MIKTAR', 'MİKTAR',
+const NOISE_WORDS = new Set([
+  'NORMAL', 'MENU', 'MENÜ', 'OGLE', 'ÖĞLE', 'AKSAM', 'AKŞAM', 'SABAH',
+  'KAHVALTI', 'GECE', 'ADET', 'MIKTAR', 'MİKTAR', 'RUT', 'TARIH', 'TARİH',
 ]);
 
-/**
- * Satır listesini temizler.
- */
 function splitLines(rawText = '') {
   return String(rawText)
     .replace(/\r/g, '\n')
@@ -31,57 +27,37 @@ function splitLines(rawText = '') {
 }
 
 /**
- * Verilen metnin etiket türünü belirler: PARTI_SKT veya SEVKIYAT.
- */
-export function detectLabelType(rawText = '') {
-  const folded = foldTurkish(rawText).toUpperCase();
-  const hasPartiSktSignals =
-    PRODUCT_CODE_REGEX.test(folded) ||
-    PARTI_REGEX.test(folded) ||
-    SKT_REGEX.test(folded);
-
-  const hasShipmentSignals =
-    SHIPMENT_CODE_REGEX.test(folded) ||
-    MENU_REGEX.test(folded) ||
-    OGUN_KEYWORDS.some((kw) => new RegExp(`\\b${kw}\\b`).test(folded)) ||
-    HAT_LOKASYON_REGEX.test(folded);
-
-  if (hasPartiSktSignals && !hasShipmentSignals) return LABEL_TYPES.PARTI_SKT;
-  if (hasShipmentSignals && !hasPartiSktSignals) return LABEL_TYPES.SEVKIYAT;
-  if (hasShipmentSignals) return LABEL_TYPES.SEVKIYAT;
-  if (hasPartiSktSignals) return LABEL_TYPES.PARTI_SKT;
-  return LABEL_TYPES.BELIRSIZ;
-}
-
-/**
- * Ham OCR veya manuel girilen etiket metnini ayrıştırır.
- * Firma adı okunamıyorsa `FIRMA_BELIRSIZ` olarak işaretler; asla veriyi gizlemez.
+ * GERÇEK ETİKET FORMATINA GÖRE AKILLI AYRIŞTIRICI.
  *
- * Desteklenen örnekler:
- * 1) Parti/SKT:
- *    "150-0030-0044\nSUZME PEYNIR 25 GR\nParti No 1\nSKT 11.11.2027\n9261224000052834"
- * 2) Sevkiyat/Müşteri:
- *    "BARDAK YOGURT\n56\nLIBAL MAKINA\nNormal Menü\nOGLE\nM00008658421\n14.12.2026\nCIGLI-4\nel yazısı ACMA"
+ * Örnek gerçek etiket:
+ *   BARDAK YOGURT ( 56 )0
+ *   LIBAL MAKINA
+ *   Normal Menü OGLE
+ *   M00008658421
+ *   56 150 8400
+ *   14.12.2026 (14) CIGLI-4
+ *
+ * Çıkarılan 4 Ana Bilgi:
+ *   1. urunAdi  -> BARDAK YOGURT
+ *   2. firmaAdi -> LIBAL MAKINA (boşsa FIRMA_BELIRSIZ)
+ *   3. rutKodu  -> CIGLI-4
+ *   4. adet     -> 56
  */
 export function parseLabelText(rawText = '') {
   const lines = splitLines(rawText);
   const fullText = lines.join('\n');
   const foldedFull = foldTurkish(fullText).toUpperCase();
-  const tip = detectLabelType(fullText);
 
   const result = {
-    tip,
+    urunAdi: '',
     firmaAdi: '',
     firmaBelirsiz: false,
-    urunAdi: '',
-    urunKodu: '',
+    rutKodu: '',
     adet: '',
-    partiNo: '',
-    tarihSkt: '',
+    tarih: '',
     barkod: '',
     menu: '',
     ogun: '',
-    hatLokasyon: '',
     notlar: '',
     hamMetin: fullText,
     warnings: [],
@@ -91,117 +67,155 @@ export function parseLabelText(rawText = '') {
   if (!lines.length) {
     result.firmaAdi = APP_CONFIG.UNKNOWN_COMPANY;
     result.firmaBelirsiz = true;
-    result.warnings.push('OCR metni boş. Firma adı FIRMA_BELIRSIZ olarak işaretlendi.');
+    result.warnings.push('Etiket metni boş. Bilgileri elle girebilirsiniz.');
     return result;
   }
 
-  // 1) Ürün kodu (örn: 150-0030-0044)
-  const productCodeMatch = foldedFull.match(PRODUCT_CODE_REGEX);
-  if (productCodeMatch) {
-    result.urunKodu = productCodeMatch[0];
+  // 1) RUT KODU (örn: "(14) CIGLI-4" veya "CIGLI-4" veya OCR'da "CIGL1-4")
+  // Önce tarih satırındaki "(14) CIGLI-4" kalıbını ara
+  const normalizedOcrRutText = foldedFull
+    .replace(/\b([A-Z]{3,})1(\s*-\s*\d)/g, '$1I$2') // CIGL1-4 -> CIGLI-4
+    .replace(/\b([A-Z]{3,})0(\s*-\s*\d)/g, '$1O$2');
+
+  const afterSeqMatch = normalizedOcrRutText.match(RUT_AFTER_SEQ_REGEX);
+  const directRutMatch = normalizedOcrRutText.match(RUT_CODE_REGEX);
+  if (afterSeqMatch) {
+    result.rutKodu = normalizeRutAdi(afterSeqMatch[1]);
+  } else if (directRutMatch) {
+    result.rutKodu = normalizeRutAdi(`${directRutMatch[1]}-${directRutMatch[2]}`);
+  } else {
+    // "RUT: CIGLI-4" veya "RUT CIGLI 4"
+    const labeledRut = fullText.match(/(?:RUT|HAT|BOLGE|BÖLGE)\s*[:\-]?\s*([A-ZÇĞİÖŞÜa-zçğıöşü0-9\-\s]{2,24})/i);
+    if (labeledRut) {
+      result.rutKodu = normalizeRutAdi(labeledRut[1]);
+    }
   }
 
-  // 2) Sevkiyat kodu / barkod (M00008658421 veya 16 haneli 9261224000052834)
-  const shipmentCodeMatch = foldedFull.match(SHIPMENT_CODE_REGEX);
-  const longBarcodeMatch = foldedFull.match(LONG_BARCODE_REGEX);
-  if (shipmentCodeMatch) {
-    result.barkod = shipmentCodeMatch[0].toUpperCase();
-  } else if (longBarcodeMatch) {
-    result.barkod = longBarcodeMatch[0];
+  // 2) TARİH (14.12.2026)
+  const dateMatch = fullText.match(DATE_REGEX);
+  if (dateMatch) {
+    result.tarih = dateMatch[0];
   }
 
-  // 3) SKT / Tarih
-  const sktMatch = fullText.match(SKT_REGEX);
-  const anyDateMatch = fullText.match(DATE_REGEX);
-  if (sktMatch) {
-    result.tarihSkt = sktMatch[1];
-  } else if (anyDateMatch) {
-    result.tarihSkt = anyDateMatch[0];
+  // 3) BARKOD / SEVKİYAT NO (M00008658421 veya 12-20 haneli sayı)
+  const shipMatch = foldedFull.match(SHIPMENT_CODE_REGEX);
+  const longBarcode = foldedFull.match(LONG_BARCODE_REGEX);
+  if (shipMatch) {
+    result.barkod = shipMatch[0].toUpperCase();
+  } else if (longBarcode) {
+    result.barkod = longBarcode[0];
   }
 
-  // 4) Parti No
-  const partiMatch = fullText.match(PARTI_REGEX);
-  if (partiMatch) {
-    result.partiNo = partiMatch[1].trim();
-  }
-
-  // 5) Menü
+  // 4) MENÜ & ÖĞÜN
   const menuMatch = fullText.match(MENU_REGEX);
   if (menuMatch) {
     result.menu = menuMatch[1].replace(/\s+/g, ' ').trim();
   }
-
-  // 6) Öğün
-  for (const line of lines) {
-    const f = foldTurkish(line).toUpperCase();
-    const matchedOgun = OGUN_KEYWORDS.find((kw) => new RegExp(`^${kw}$|\\b${kw}\\b`).test(f));
-    if (matchedOgun) {
-      result.ogun = matchedOgun;
+  for (const kw of OGUN_KEYWORDS) {
+    if (new RegExp(`\\b${kw}\\b`).test(foldedFull)) {
+      result.ogun = kw;
       break;
     }
   }
 
-  // 7) Hat / Lokasyon (örn: CIGLI-4)
-  const hatMatch = foldedFull.match(HAT_LOKASYON_REGEX);
-  if (hatMatch) {
-    result.hatLokasyon = hatMatch[1];
+  // 5) SAYI / ADET ÇIKARMA (Çok dikkatli: (14) sıra no, 150 8400 referans kodu, tarih ve barkod ile KARIŞMAZ!)
+  // Öncelik A: Satır 1'deki "BARDAK YOGURT ( 56 )0" veya "( 56 )" (ancak tarih/rut satırındaki (14) değil!)
+  for (const line of lines) {
+    const f = foldTurkish(line).toUpperCase();
+    // Tarih veya rut satırındaki (14) sıra numarasını atla
+    if (DATE_REGEX.test(f) || (result.rutKodu && f.includes(result.rutKodu))) {
+      continue;
+    }
+    const paren = f.match(PAREN_COUNT_REGEX);
+    if (paren) {
+      result.adet = paren[1];
+      break;
+    }
   }
 
-  // 8) El yazısı / Not (örn: "el yazısı ACMA", "ACMA")
+  // Öncelik B: Alt satırdaki "56 150 8400" kalıbının ilk sayısı (56)
+  if (!result.adet) {
+    for (const line of lines) {
+      const pair = line.match(LEADING_COUNT_PAIR_REGEX);
+      if (pair) {
+        result.adet = pair[1];
+        break;
+      }
+    }
+  }
+
+  // Öncelik C: Tek başına duran sayı satırı ("56") veya "56 ADET"
+  if (!result.adet) {
+    for (const line of lines) {
+      const pure = line.match(/^(\d{1,5})$/);
+      if (pure) {
+        result.adet = pure[1];
+        break;
+      }
+      const labeled = line.match(/(?:ADET|SAYI|MIKTAR|MİKTAR|QTY)\s*[:\-]?\s*(\d{1,5})/i) ||
+        line.match(/^(\d{1,5})\s*(?:ADET|AD\.?|KUTU|KASA|PKT|PAKET)$/i);
+      if (labeled) {
+        result.adet = labeled[1];
+        break;
+      }
+    }
+  }
+
+  // 6) KULLANILAN SATIRLARI İŞARETLE (Ürün & Firma tespiti için)
+  const usedIdx = new Set();
   const notes = [];
-  const usedLineIndexes = new Set();
 
   lines.forEach((line, idx) => {
-    const folded = foldTurkish(line).toUpperCase();
+    const f = foldTurkish(line).toUpperCase();
 
-    const handwrittenLabeled = line.match(/(?:EL\s*YAZISI|YAZI|NOT|AÇIKLAMA|ACIKLAMA)\s*[:\-]?\s*(.+)$/i);
-    if (handwrittenLabeled && handwrittenLabeled[1].trim()) {
-      const cleanedNote = handwrittenLabeled[1].trim();
-      notes.push(cleanedNote);
-      usedLineIndexes.add(idx);
+    // El yazısı / not satırı
+    const noteMatch = line.match(/(?:EL\s*YAZISI|YAZI|NOT|AÇIKLAMA|ACIKLAMA)\s*[:\-]?\s*(.+)$/i);
+    if (noteMatch && noteMatch[1].trim()) {
+      notes.push(noteMatch[1].trim());
+      usedIdx.add(idx);
       return;
     }
 
+    // Sadece sayı / barkod / tarih+rut / menü+öğün satırlarını işaretle
     if (
-      (result.urunKodu && folded === result.urunKodu) ||
-      (result.barkod && folded === result.barkod) ||
-      (result.tarihSkt && line.includes(result.tarihSkt)) ||
-      (result.partiNo && PARTI_REGEX.test(line)) ||
-      (result.menu && folded === foldTurkish(result.menu).toUpperCase()) ||
-      (result.ogun && folded === result.ogun) ||
-      (result.hatLokasyon && folded === result.hatLokasyon)
+      (result.barkod && f === result.barkod) ||
+      (result.tarih && f.includes(result.tarih)) ||
+      (result.rutKodu && f.includes(result.rutKodu) && !COMPANY_SUFFIX_REGEX.test(f)) ||
+      LEADING_COUNT_PAIR_REGEX.test(line) ||
+      /^\d{1,5}$/.test(line) ||
+      ((result.menu || result.ogun) &&
+        f
+          .replace(MENU_REGEX, '')
+          .replace(new RegExp(`\\b(${OGUN_KEYWORDS.join('|')})\\b`, 'g'), '')
+          .replace(/[^A-Z0-9]/g, '') === '')
     ) {
-      usedLineIndexes.add(idx);
+      usedIdx.add(idx);
     }
   });
 
-  // 9) Adet / Miktar (tek başına duran 1-5 haneli sayı veya "56 ADET")
-  lines.forEach((line, idx) => {
-    if (result.adet !== '' || usedLineIndexes.has(idx)) return;
-    const pureNumber = line.match(/^(\d{1,5})$/);
-    if (pureNumber) {
-      result.adet = pureNumber[1];
-      usedLineIndexes.add(idx);
-      return;
-    }
-    const adetLabeled = line.match(/(?:ADET|MIKTAR|MİKTAR|QTY)\s*[:\-]?\s*(\d{1,5})/i) || line.match(/^(\d{1,5})\s*(?:ADET|AD\.?|KUTU|KASA|PAKET)$/i);
-    if (adetLabeled) {
-      result.adet = adetLabeled[1];
-      usedLineIndexes.add(idx);
-    }
-  });
-
-  // Kalan aday satırlar (ürün adı, firma adı, kısa el yazısı not)
+  // 7) ÜRÜN ADI VE FİRMA ADI TESPİTİ
+  // Kural: "BARDAK YOGURT ( 56 )0" satırından parantez ve sonrasını temizleyince ürün adı kalır!
   const remaining = lines
-    .map((text, idx) => ({ text, idx, folded: foldTurkish(text).toUpperCase() }))
-    .filter((item) => !usedLineIndexes.has(item.idx));
+    .map((text, idx) => {
+      // Ürün satırının yanındaki "( 56 )0" gibi sayıyı temizle
+      const cleanLine = text
+        .replace(/\(\s*\d{1,5}\s*\)\s*\d*$/g, '')
+        .replace(/\(\s*\d{1,5}\s*\)/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return {
+        idx,
+        raw: text,
+        clean: cleanLine,
+        folded: foldTurkish(cleanLine).toUpperCase(),
+      };
+    })
+    .filter((item) => !usedIdx.has(item.idx) && item.clean.length >= 2);
 
-  // 10) Firma adı tespiti
+  // Önce açık etiketli firma varsa yakala
   let firmaIdx = -1;
-
-  // Önce açık etiketli "FİRMA: ..." / "MÜŞTERİ: ..."
   for (const item of remaining) {
-    const labeled = item.text.match(/(?:FIRMA|FİRMA|MUSTERI|MÜŞTERİ|ALICI)\s*[:\-]\s*(.+)/i);
+    const labeled = item.raw.match(/(?:FIRMA|FİRMA|MUSTERI|MÜŞTERİ|ALICI|KIME|KİME)\s*[:\-]\s*(.+)/i);
     if (labeled && labeled[1].trim()) {
       result.firmaAdi = normalizeFirmaAdi(labeled[1]);
       firmaIdx = item.idx;
@@ -209,99 +223,123 @@ export function parseLabelText(rawText = '') {
     }
   }
 
-  // Firma soneki içeren satır (örn: "LIBAL MAKINA")
+  // Firma soneki (MAKINA, GIDA, LTD, SANAYI vb.) içeren satır -> kesin FİRMA!
   if (!result.firmaAdi) {
-    const suffixMatch = remaining.find((item) => COMPANY_SUFFIX_REGEX.test(item.folded));
-    if (suffixMatch) {
-      result.firmaAdi = normalizeFirmaAdi(suffixMatch.text);
-      firmaIdx = suffixMatch.idx;
+    const suffixHit = remaining.find((item) => COMPANY_SUFFIX_REGEX.test(item.folded));
+    if (suffixHit) {
+      result.firmaAdi = normalizeFirmaAdi(suffixHit.clean);
+      firmaIdx = suffixHit.idx;
     }
   }
 
-  // Sevkiyat etiketinde ürün adı ve adetten sonra kalan 2+ kelimelik büyük harf satır
-  if (!result.firmaAdi && tip === LABEL_TYPES.SEVKIYAT && remaining.length >= 2) {
-    const candidate = remaining.find(
-      (item, i) =>
-        i > 0 &&
-        item.text.length >= 5 &&
-        item.text.split(/\s+/).length >= 2 &&
-        !/\b(GR|KG|ML|LT)\b/i.test(item.folded)
+  // İlk satır genelde ÜRÜN ADI ("BARDAK YOGURT ( 56 )0"), ikinci kalan satır FİRMA ("LIBAL MAKINA")
+  const firstProduct = remaining.find((item) => item.idx !== firmaIdx && !NOISE_WORDS.has(item.folded));
+  if (firstProduct) {
+    result.urunAdi = firstProduct.folded;
+    usedIdx.add(firstProduct.idx);
+  }
+
+  if (!result.firmaAdi) {
+    const secondCandidate = remaining.find(
+      (item) =>
+        item.idx !== firstProduct?.idx &&
+        item.clean.length >= 3 &&
+        !NOISE_WORDS.has(item.folded)
     );
-    if (candidate) {
-      result.firmaAdi = normalizeFirmaAdi(candidate.text);
-      firmaIdx = candidate.idx;
+    if (secondCandidate) {
+      result.firmaAdi = normalizeFirmaAdi(secondCandidate.clean);
+      firmaIdx = secondCandidate.idx;
     }
   }
 
-  if (firmaIdx !== -1) {
-    usedLineIndexes.add(firmaIdx);
-  }
+  if (firmaIdx !== -1) usedIdx.add(firmaIdx);
 
-  // 11) Ürün adı tespiti (henüz kullanılmamış ilk anlamlı satır)
-  const afterFirma = lines
-    .map((text, idx) => ({ text, idx, folded: foldTurkish(text).toUpperCase() }))
-    .filter((item) => !usedLineIndexes.has(item.idx));
-
-  if (afterFirma.length > 0) {
-    const productItem = afterFirma.find((item) => {
-      if (item.text.length < 3) return false;
-      if (KNOWN_PRODUCT_NOISE.has(item.folded)) return false;
-      return true;
-    }) || afterFirma[0];
-
-    result.urunAdi = productItem.text.trim();
-    usedLineIndexes.add(productItem.idx);
-  }
-
-  // 12) Artık kalan kısa satırları notlara ekle (örn. etiket üstüne yazılmış "ACMA")
+  // Artık kalan kısa satırları notlara ekle (örn: "ACMA")
   lines.forEach((line, idx) => {
-    if (usedLineIndexes.has(idx)) return;
+    if (usedIdx.has(idx)) return;
     const f = foldTurkish(line).toUpperCase();
-    if (f && f.length >= 2 && f.length <= 40 && !KNOWN_PRODUCT_NOISE.has(f)) {
+    if (f && f.length >= 2 && f.length <= 35 && !NOISE_WORDS.has(f)) {
       notes.push(line.trim());
     }
   });
-
   if (notes.length) {
     result.notlar = Array.from(new Set(notes)).join('; ');
   }
 
-  // Firma adı boş ise FIRMA_BELIRSIZ
+  // Firma boş kaldıysa FIRMA_BELIRSIZ
   if (!result.firmaAdi || result.firmaAdi === APP_CONFIG.UNKNOWN_COMPANY) {
     result.firmaAdi = APP_CONFIG.UNKNOWN_COMPANY;
     result.firmaBelirsiz = true;
-    result.warnings.push(
-      tip === LABEL_TYPES.PARTI_SKT
-        ? 'Parti/SKT etiketinde firma adı bulunamadı; FIRMA_BELIRSIZ olarak işaretlendi. Onaylamadan önce elle düzenleyebilirsiniz.'
-        : 'Firma adı okunamadı; FIRMA_BELIRSIZ olarak işaretlendi.'
-    );
+    result.warnings.push('Firma adı okunamadı; FIRMA_BELIRSIZ olarak işaretlendi. Elle düzeltebilirsiniz.');
+  }
+  if (!result.rutKodu) {
+    result.warnings.push('Rut kodu etiketten okunamadı; aktif rut kullanılacak.');
+  }
+  if (!result.adet) {
+    result.warnings.push('Adet/sayı okunamadı; lütfen kontrol edin.');
   }
 
-  if (!result.urunAdi) {
-    result.warnings.push('Ürün adı tespit edilemedi; lütfen kontrol edin.');
-  }
-
-  // Güven skoru hesapla
-  const hits = [
-    result.urunAdi,
-    result.urunKodu,
-    result.adet,
-    result.partiNo,
-    result.tarihSkt,
-    result.barkod,
-    result.menu,
-    result.ogun,
-    result.hatLokasyon,
-    !result.firmaBelirsiz ? result.firmaAdi : '',
-  ].filter(Boolean).length;
-  result.confidence = Math.min(100, Math.round((hits / 5) * 100));
+  const hits = [result.urunAdi, !result.firmaBelirsiz, result.rutKodu, result.adet].filter(Boolean).length;
+  result.confidence = Math.round((hits / 4) * 100);
 
   return result;
 }
 
 /**
- * Tarayıcıda yerleşik BarcodeDetector API varsa (Android Chrome/WebView) yerel barkod okur.
- * İnternet bağlantısı gerekmez.
+ * Termal / sarı zeminli etiket fotoğrafını OCR öncesi yüksek kontrastlı S/B hale getirir.
+ * Böylece telefon kamerası çekimlerinde okuma başarısı ciddi oranda artar.
+ */
+export async function preprocessLabelImageForOcr(fileOrBlob) {
+  if (typeof document === 'undefined' || !fileOrBlob) return fileOrBlob;
+  try {
+    const url = URL.createObjectURL(fileOrBlob);
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    URL.revokeObjectURL(url);
+
+    // En az 1200px genişliğe ölçekle (küçük yazıları netleştirmek için)
+    const targetW = Math.min(1800, Math.max(1000, img.naturalWidth || img.width));
+    const scale = targetW / (img.naturalWidth || img.width || 1);
+    const targetH = Math.round((img.naturalHeight || img.height) * scale);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const imgData = ctx.getImageData(0, 0, targetW, targetH);
+    const d = imgData.data;
+
+    // Ortalama parlaklık hesapla ve adaptif eşik + kontrast uygula
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      sum += lum;
+    }
+    const avg = sum / (d.length / 4);
+    const threshold = Math.max(95, Math.min(185, avg * 0.82));
+
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      // Yumuşak yüksek kontrast (tam keskin eşik yerine okunaklı gri geçiş)
+      const boosted = lum < threshold ? Math.max(0, (lum - threshold) * 2.4 + 40) : Math.min(255, (lum - threshold) * 2.2 + 215);
+      d[i] = d[i + 1] = d[i + 2] = boosted;
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    return await new Promise((resolve) => canvas.toBlob((b) => resolve(b || fileOrBlob), 'image/png'));
+  } catch {
+    return fileOrBlob;
+  }
+}
+
+/**
+ * Yerleşik BarcodeDetector API (Android Chrome / WebView) ile barkodu yerel okur.
  */
 export async function detectLocalBarcode(imageSource) {
   if (typeof window === 'undefined' || !('BarcodeDetector' in window)) {
@@ -316,23 +354,86 @@ export async function detectLocalBarcode(imageSource) {
       return barcodes[0].rawValue || null;
     }
   } catch {
-    // Sessizce geç; cihaz desteklemiyor olabilir
+    // Sessiz geç
   }
   return null;
 }
 
+let tesseractLoadPromise = null;
+let cachedWorker = null;
+
 /**
- * Opsiyonel olarak cihazda yüklü Tesseract.js varsa yerel worker ile OCR dener.
- * Yoksa buluta bağlanmadan hızlıca boş döner ve kullanıcıya yerel metin/düzenleme ekranı sunulur.
+ * Yerel (vendor/ocr/tesseract.min.js) veya önbellekli Tesseract OCR motorunu yükler.
+ * APK içine bundle edilmişse 100% internetsiz çalışır.
  */
-export async function runLocalOcrIfAvailable(imageBlob) {
-  if (typeof window !== 'undefined' && window.Tesseract && typeof window.Tesseract.recognize === 'function') {
-    try {
-      const res = await window.Tesseract.recognize(imageBlob, 'tur+eng');
-      return res?.data?.text || '';
-    } catch {
-      return '';
+async function ensureTesseractLoaded() {
+  if (typeof window === 'undefined') return null;
+  if (window.Tesseract) return window.Tesseract;
+  if (tesseractLoadPromise) return tesseractLoadPromise;
+
+  tesseractLoadPromise = new Promise((resolve) => {
+    const tryLoad = (src, onFail) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve(window.Tesseract || null);
+      s.onerror = onFail;
+      document.head.appendChild(s);
+    };
+
+    // Önce yerel paket (APK / offline bundle), yoksa ilk kullanımda CDN (SW cache'ler)
+    tryLoad('./vendor/ocr/tesseract.min.js', () => {
+      if (navigator.onLine) {
+        tryLoad('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js', () => resolve(null));
+      } else {
+        resolve(null);
+      }
+    });
+  });
+
+  return tesseractLoadPromise;
+}
+
+/**
+ * Fotoğraftan gerçek OCR metni çıkarır (ön-işleme + Tesseract worker).
+ */
+export async function runLocalOcrIfAvailable(imageBlob, onStatus = () => {}) {
+  const Tesseract = await ensureTesseractLoaded();
+  if (!Tesseract) return '';
+
+  try {
+    onStatus('Görüntü netleştiriliyor...');
+    const processed = await preprocessLabelImageForOcr(imageBlob);
+
+    if (!cachedWorker && typeof Tesseract.createWorker === 'function') {
+      onStatus('Offline OCR motoru hazırlanıyor...');
+      // Yerel vendor dosyaları varsa onları kullan
+      const hasLocalVendor = await fetch('./vendor/ocr/worker.min.js', { method: 'HEAD' })
+        .then((r) => r.ok)
+        .catch(() => false);
+
+      if (hasLocalVendor) {
+        cachedWorker = await Tesseract.createWorker(['tur', 'eng'], 1, {
+          workerPath: './vendor/ocr/worker.min.js',
+          corePath: './vendor/ocr/tesseract-core-simd.wasm.js',
+          langPath: './vendor/ocr/lang',
+        });
+      } else {
+        cachedWorker = await Tesseract.createWorker(['tur', 'eng']);
+      }
     }
+
+    onStatus('Etiket yazısı okunuyor...');
+    if (cachedWorker) {
+      const res = await cachedWorker.recognize(processed);
+      return res?.data?.text || '';
+    }
+    if (typeof Tesseract.recognize === 'function') {
+      const res = await Tesseract.recognize(processed, 'tur+eng');
+      return res?.data?.text || '';
+    }
+  } catch {
+    // Sessiz fallback
   }
   return '';
 }

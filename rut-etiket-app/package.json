@@ -1,10 +1,10 @@
 {
   "name": "rut-etiket-app",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Tamamen yerel (offline-first) saha/depo rut ve etiket toplama uygulaması (PWA + Capacitor Android)",
   "scripts": {
-    "cap:init": "npx cap init \"Rut Etiket\" com.saha.rutetiket --web-dir .",
+    "cap:init": "npx cap init \"Rut Etiket Pro\" com.saha.rutetiket --web-dir .",
     "cap:add:android": "npx cap add android",
     "cap:sync": "npx cap sync android",
     "cap:open:android": "npx cap open android"

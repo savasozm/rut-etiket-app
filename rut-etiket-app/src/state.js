@@ -1,4 +1,4 @@
-import { APP_CONFIG, LABEL_TYPES } from './config.js';
+import { APP_CONFIG } from './config.js';
 
 /**
  * Türkçe karakterleri sadeleştirerek karşılaştırma / dosya yolu için normalize eder.
@@ -33,6 +33,21 @@ export function normalizeFirmaAdi(raw) {
     .toUpperCase();
 
   return cleaned || APP_CONFIG.UNKNOWN_COMPANY;
+}
+
+/**
+ * Rut adını normalize eder (örn: "çiğli 4" / "cigli-4" -> "CIGLI-4").
+ */
+export function normalizeRutAdi(raw) {
+  const cleaned = foldTurkish(String(raw ?? ''))
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[^a-zA-Z0-9\s\-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase()
+    .replace(/^([A-Z]{2,})\s+(\d{1,3})$/, '$1-$2');
+
+  return cleaned || '';
 }
 
 /**
@@ -113,11 +128,13 @@ export function formatDisplayDateTime(isoOrDate) {
 }
 
 /**
- * Bir kaydı temiz, standart şemaya dönüştürür.
+ * Bir kaydı temiz, odaklanmış şemaya dönüştürür.
+ * 4 Ana Alan: urunAdi, firmaAdi, rutKodu, adet
  */
 export function normalizeRecord(input = {}) {
   const firmaAdi = normalizeFirmaAdi(input.firmaAdi);
   const firmaKlasor = toSafePathSegment(firmaAdi, APP_CONFIG.UNKNOWN_COMPANY);
+  const rutKodu = normalizeRutAdi(input.rutKodu || input.hatLokasyon || '');
   const id = input.id || generateRecordId();
   const parsedAdet =
     input.adet === '' || input.adet === null || input.adet === undefined
@@ -127,19 +144,17 @@ export function normalizeRecord(input = {}) {
   return {
     id,
     routeId: input.routeId || '',
-    tip: Object.values(LABEL_TYPES).includes(input.tip) ? input.tip : LABEL_TYPES.BELIRSIZ,
+    rutKodu,
     firmaAdi,
     firmaKlasor,
     firmaBelirsiz: firmaAdi === APP_CONFIG.UNKNOWN_COMPANY,
-    urunAdi: String(input.urunAdi ?? '').trim(),
-    urunKodu: String(input.urunKodu ?? '').trim(),
+    urunAdi: foldTurkish(String(input.urunAdi ?? '')).trim().toUpperCase(),
     adet: Number.isFinite(parsedAdet) ? parsedAdet : null,
-    partiNo: String(input.partiNo ?? '').trim(),
-    tarihSkt: String(input.tarihSkt ?? '').trim(),
+    // İkincil detaylar (opsiyonel / arka planda)
+    tarih: String(input.tarih || input.tarihSkt || '').trim(),
     barkod: String(input.barkod ?? '').trim(),
     menu: String(input.menu ?? '').trim(),
     ogun: String(input.ogun ?? '').trim(),
-    hatLokasyon: String(input.hatLokasyon ?? '').trim(),
     notlar: String(input.notlar ?? '').trim(),
     hamMetin: String(input.hamMetin ?? '').trim(),
     etiketFotoId: input.etiketFotoId || null,

@@ -1,9 +1,9 @@
 import { APP_CONFIG, DEFAULT_SETTINGS } from './config.js';
-import { generateRouteId, normalizeRecord } from './state.js';
+import { generateRouteId, normalizeRecord, normalizeRutAdi } from './state.js';
 
 /**
  * Tamamen yerel IndexedDB katmanı.
- * Dış sunucu veya bulut bağlantısı olmadan her açılışta yerel veritabanını başlatır.
+ * Dış sunucu veya bulut bağımlılığı olmadan her açılışta yerel veritabanını başlatır.
  */
 class LocalDB {
   constructor() {
@@ -84,16 +84,15 @@ class LocalDB {
     if (routes.length === 0) {
       const now = new Date().toISOString();
       for (const name of APP_CONFIG.DEFAULT_ROUTES) {
-        const route = {
+        await this.putRoute({
           id: generateRouteId(name),
-          name: name.toUpperCase(),
+          name: normalizeRutAdi(name) || name,
           createdAt: now,
           updatedAt: now,
           lastSentAt: null,
           lastSentZipName: null,
           sentCount: 0,
-        };
-        await this.putRoute(route);
+        });
       }
     }
   }
@@ -112,7 +111,7 @@ class LocalDB {
   async putRoute(route) {
     const updated = {
       ...route,
-      name: String(route.name || '').trim().toUpperCase(),
+      name: normalizeRutAdi(route.name) || String(route.name || '').trim().toUpperCase(),
       updatedAt: new Date().toISOString(),
     };
     await this._tx('routes', 'readwrite', (s) => s.put(updated));
@@ -120,10 +119,10 @@ class LocalDB {
   }
 
   async createOrSelectRoute(routeName) {
-    const clean = String(routeName || '').trim().toUpperCase();
+    const clean = normalizeRutAdi(routeName);
     if (!clean) throw new Error('Rut adı boş olamaz.');
     const all = await this.getAllRoutes();
-    const existing = all.find((r) => r.name.toUpperCase() === clean);
+    const existing = all.find((r) => normalizeRutAdi(r.name) === clean);
     if (existing) return existing;
 
     const now = new Date().toISOString();
@@ -139,6 +138,11 @@ class LocalDB {
   }
 
   // --- RECORDS ---
+  async getAllRecords() {
+    const rows = await this._tx('records', 'readonly', (s) => s.getAll());
+    return (rows || []).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+
   async getRecordsByRoute(routeId) {
     if (!routeId) return [];
     const rows = await this._tx('records', 'readonly', (s) => s.index('routeId').getAll(routeId));
@@ -168,7 +172,6 @@ class LocalDB {
 
   // --- PHOTOS ---
   async savePhoto(photoEntry) {
-    // photoEntry: { id, routeId, recordId, kind: 'etiket'|'urun', fileName, mimeType, blob, size, createdAt }
     await this._tx('photos', 'readwrite', (s) => s.put(photoEntry));
     return photoEntry;
   }
@@ -188,7 +191,7 @@ class LocalDB {
     await this._tx('photos', 'readwrite', (s) => s.delete(photoId));
   }
 
-  // --- DISPATCH HISTORY (Gönderildi rozeti) ---
+  // --- DISPATCH HISTORY ---
   async recordDispatch(entry) {
     const dispatch = {
       id: entry.id || `D_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
@@ -205,7 +208,7 @@ class LocalDB {
     };
     await this._tx('dispatches', 'readwrite', (s) => s.put(dispatch));
 
-    // Rut üzerindeki gönderim bilgisini güncelle (VERİLERİ ASLA SİLME!)
+    // Gönderim sonrası verileri ASLA silmeden sadece gönderildi rozeti güncelle
     const route = await this.getRoute(entry.routeId);
     if (route) {
       route.lastSentAt = dispatch.sentAt;
@@ -220,11 +223,6 @@ class LocalDB {
   async getDispatchesByRoute(routeId) {
     if (!routeId) return [];
     const rows = await this._tx('dispatches', 'readonly', (s) => s.index('routeId').getAll(routeId));
-    return (rows || []).sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
-  }
-
-  async getAllDispatches() {
-    const rows = await this._tx('dispatches', 'readonly', (s) => s.getAll());
     return (rows || []).sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
   }
 
@@ -248,15 +246,9 @@ class LocalDB {
     const photos = await this.getPhotosByRoute(routeId);
     const dispatches = await this.getDispatchesByRoute(routeId);
 
-    for (const p of photos) {
-      await this.deletePhoto(p.id);
-    }
-    for (const r of records) {
-      await this._tx('records', 'readwrite', (s) => s.delete(r.id));
-    }
-    for (const d of dispatches) {
-      await this._tx('dispatches', 'readwrite', (s) => s.delete(d.id));
-    }
+    for (const p of photos) await this.deletePhoto(p.id);
+    for (const r of records) await this._tx('records', 'readwrite', (s) => s.delete(r.id));
+    for (const d of dispatches) await this._tx('dispatches', 'readwrite', (s) => s.delete(d.id));
 
     const route = await this.getRoute(routeId);
     if (route) {

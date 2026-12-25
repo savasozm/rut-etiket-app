@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Parser, Excel &amp; ZIP Test Raporu</title>
+  <title>Rut &amp; Etiket Pro — Otomatik Test Raporu</title>
   <link rel="stylesheet" href="./assets/styles.css" />
 </head>
 <body style="padding:16px;">
-  <main style="max-width:760px;">
+  <main style="max-width:780px;">
     <div class="card">
       <div class="card-title">
-        <span>Otomatik Doğrulama: LIBAL MAKINA &amp; SUZME PEYNIR 25 GR</span>
+        <span>Otomatik Doğrulama: Gerçek Etiket Parser, Rut Ayrımı, XLSX &amp; ZIP</span>
         <span id="summaryBadge" class="badge info">Çalışıyor...</span>
       </div>
       <div id="testResults" class="muted">Testler yürütülüyor...</div>
@@ -35,7 +35,7 @@
     document.getElementById('testResults').innerHTML = report.results
       .map(
         (r) => `
-        <div style="padding:6px 0;border-top:1px solid #2a3a5e;display:flex;justify-content:space-between;gap:8px;">
+        <div style="padding:7px 0;border-top:1px solid #263759;display:flex;justify-content:space-between;gap:8px;">
           <span>${r.pass ? '✅' : '❌'} ${r.name}</span>
           <span class="small muted">${r.detail || ''}</span>
         </div>`
@@ -57,15 +57,19 @@
 
     dl.append(btnZip, btnXlsx);
 
-    // Headless tarayıcı kontrolü için global sonuç
-    window.__TEST_REPORT__ = {
-      passed: report.passed,
-      failed: report.failed,
-      total: report.total,
-      xlsxFileName: report.exportPackage.xlsxFileName,
-      zipFileName: report.exportPackage.zipFileName,
-      packedFileCount: report.exportPackage.packedFileCount,
-    };
+    // Otomatik test koşucusu varsa sonucu sunucuya raporla
+    if (location.search.includes('postReport=1')) {
+      fetch('/__test_report__', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          passed: report.passed,
+          failed: report.failed,
+          total: report.total,
+          results: report.results,
+        }),
+      }).catch(() => {});
+    }
   </script>
 </body>
 </html>

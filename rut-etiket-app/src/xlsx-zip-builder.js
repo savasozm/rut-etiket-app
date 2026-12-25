@@ -8,9 +8,7 @@ import {
 
 /**
  * SIFIR BAĞIMLILIKLI (100% OFFLINE) GERÇEK .XLSX & .ZIP BINARY ÜRETİCİSİ.
- * - Harici CDN / npm paketi gerekmez; telefonda tamamen local çalışır.
- * - Standart CRC32 + ZIP (method 0 / STORE) üretir; Windows, Android, WhatsApp,
- *   Excel ve LibreOffice tarafından doğrudan açılır.
+ * - Harici CDN veya npm paketi gerektirmez; telefonda tamamen yerelde çalışır.
  */
 
 const CRC32_TABLE = (() => {
@@ -48,9 +46,6 @@ function dosDateTime(date = new Date()) {
   return { dosTime, dosDate };
 }
 
-/**
- * Verilen [{ path: string, data: Uint8Array }] listesini standart ZIP (Uint8Array) olarak paketler.
- */
 export function buildZipBytes(entries = [], date = new Date()) {
   const { dosTime, dosDate } = dosDateTime(date);
   const localParts = [];
@@ -63,44 +58,42 @@ export function buildZipBytes(entries = [], date = new Date()) {
     const data = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data || []);
     const crc = crc32(data);
 
-    // Local File Header (30 bytes + name)
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
-    lv.setUint32(0, 0x04034b50, true); // signature
-    lv.setUint16(4, 20, true); // version needed
-    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    lv.setUint16(8, 0, true); // compression method: STORE
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
     lv.setUint16(10, dosTime, true);
     lv.setUint16(12, dosDate, true);
     lv.setUint32(14, crc, true);
-    lv.setUint32(18, data.length, true); // compressed size
-    lv.setUint32(22, data.length, true); // uncompressed size
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
     lv.setUint16(26, nameBytes.length, true);
-    lv.setUint16(28, 0, true); // extra length
+    lv.setUint16(28, 0, true);
     localHeader.set(nameBytes, 30);
 
     localParts.push(localHeader, data);
 
-    // Central Directory Header (46 bytes + name)
     const centralHeader = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(centralHeader.buffer);
-    cv.setUint32(0, 0x02014b50, true); // signature
-    cv.setUint16(4, 20, true); // version made by
-    cv.setUint16(6, 20, true); // version needed
-    cv.setUint16(8, 0x0800, true); // UTF-8 flag
-    cv.setUint16(10, 0, true); // method STORE
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
     cv.setUint16(12, dosTime, true);
     cv.setUint16(14, dosDate, true);
     cv.setUint32(16, crc, true);
     cv.setUint32(20, data.length, true);
     cv.setUint32(24, data.length, true);
     cv.setUint16(28, nameBytes.length, true);
-    cv.setUint16(30, 0, true); // extra
-    cv.setUint16(32, 0, true); // comment
-    cv.setUint16(34, 0, true); // disk start
-    cv.setUint16(36, 0, true); // internal attrs
-    cv.setUint32(38, 0, true); // external attrs
-    cv.setUint32(42, offset, true); // relative offset
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
     centralHeader.set(nameBytes, 46);
 
     centralParts.push(centralHeader);
@@ -110,7 +103,7 @@ export function buildZipBytes(entries = [], date = new Date()) {
   const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
   const eocd = new Uint8Array(22);
   const ev = new DataView(eocd.buffer);
-  ev.setUint32(0, 0x06054b50, true); // EOCD signature
+  ev.setUint32(0, 0x06054b50, true);
   ev.setUint16(4, 0, true);
   ev.setUint16(6, 0, true);
   ev.setUint16(8, entries.length, true);
@@ -134,7 +127,6 @@ export function buildZipBytes(entries = [], date = new Date()) {
   return output;
 }
 
-// --- XML / XLSX Helpers ---
 function escapeXml(value = '') {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -158,11 +150,7 @@ function columnIndexToLetters(index) {
 function buildWorksheetXml(rows = [], options = {}) {
   const colWidths = options.colWidths || [];
   const colsXml = colWidths.length
-    ? `<cols>${colWidths
-        .map(
-          (w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`
-        )
-        .join('')}</cols>`
+    ? `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
     : '';
 
   const rowsXml = rows
@@ -186,15 +174,9 @@ function buildWorksheetXml(rows = [], options = {}) {
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `${colsXml}` +
-    `<sheetData>${rowsXml}</sheetData>` +
-    `</worksheet>`;
+    `${colsXml}<sheetData>${rowsXml}</sheetData></worksheet>`;
 }
 
-/**
- * Birden fazla çalışma sayfasını gerçek .xlsx (Uint8Array) olarak üretir.
- * sheets: [{ name: string, rows: Array<Array<string|number>>, colWidths?: number[] }]
- */
 export function buildXlsxBytes(sheets = [], date = new Date()) {
   const usedNames = new Set();
   const safeSheets = sheets.map((s) => ({
@@ -210,10 +192,7 @@ export function buildXlsxBytes(sheets = [], date = new Date()) {
     `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
     `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
     safeSheets
-      .map(
-        (_, i) =>
-          `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
-      )
+      .map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`)
       .join('') +
     `</Types>`;
 
@@ -228,45 +207,24 @@ export function buildXlsxBytes(sheets = [], date = new Date()) {
     `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
     `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
     `<sheets>` +
-    safeSheets
-      .map(
-        (s, i) =>
-          `<sheet name="${escapeXml(s.safeName)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
-      )
-      .join('') +
-    `</sheets>` +
-    `</workbook>`;
+    safeSheets.map((s, i) => `<sheet name="${escapeXml(s.safeName)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') +
+    `</sheets></workbook>`;
 
   const workbookRels =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-    safeSheets
-      .map(
-        (_, i) =>
-          `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
-      )
-      .join('') +
+    safeSheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
     `<Relationship Id="rId${safeSheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
     `</Relationships>`;
 
   const stylesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<fonts count="2">` +
-    `<font><sz val="11"/><name val="Calibri"/></font>` +
-    `<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>` +
-    `</fonts>` +
-    `<fills count="3">` +
-    `<fill><patternFill patternType="none"/></fill>` +
-    `<fill><patternFill patternType="gray125"/></fill>` +
-    `<fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/></patternFill></fill>` +
-    `</fills>` +
+    `<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>` +
+    `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/></patternFill></fill></fills>` +
     `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-    `<cellXfs count="2">` +
-    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
-    `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
-    `</cellXfs>` +
+    `<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>` +
     `</styleSheet>`;
 
   const zipEntries = [
@@ -278,10 +236,9 @@ export function buildXlsxBytes(sheets = [], date = new Date()) {
   ];
 
   safeSheets.forEach((sheet, i) => {
-    const xml = buildWorksheetXml(sheet.rows, { colWidths: sheet.colWidths });
     zipEntries.push({
       path: `xl/worksheets/sheet${i + 1}.xml`,
-      data: textEncoder.encode(xml),
+      data: textEncoder.encode(buildWorksheetXml(sheet.rows, { colWidths: sheet.colWidths })),
     });
   });
 
@@ -292,17 +249,13 @@ const DETAIL_HEADERS = [
   'Kayit_ID',
   'Rut',
   'Firma_Adi',
-  'Etiket_Tipi',
-  'Urun_Kodu',
   'Urun_Adi',
   'Adet',
-  'Parti_No',
-  'Tarih_SKT',
-  'Barkod_Sevkiyat',
+  'Tarih',
+  'Barkod',
   'Menu',
   'Ogun',
-  'Hat_Lokasyon',
-  'Not_El_Yazisi',
+  'Notlar',
   'Etiket_Foto_Dosya',
   'Urun_Foto_Dosyalari',
   'Firma_Klasor_Yolu',
@@ -313,24 +266,18 @@ const DETAIL_HEADERS = [
 function recordToDetailRow(rec, routeName) {
   const folderPath = `Fotograflar/${rec.firmaKlasor}/`;
   const etiketDosya = rec.etiketFotoId ? `${rec.id}_etiket.jpg` : '';
-  const urunDosyalar = (rec.urunFotoIds || [])
-    .map((_, idx) => `${rec.id}_urun_${idx + 1}.jpg`)
-    .join(', ');
+  const urunDosyalar = (rec.urunFotoIds || []).map((_, idx) => `${rec.id}_urun_${idx + 1}.jpg`).join(', ');
 
   return [
     rec.id,
-    routeName,
+    rec.rutKodu || routeName,
     rec.firmaAdi,
-    rec.tip,
-    rec.urunKodu || '',
     rec.urunAdi || '',
     typeof rec.adet === 'number' ? rec.adet : '',
-    rec.partiNo || '',
-    rec.tarihSkt || '',
+    rec.tarih || '',
     rec.barkod || '',
     rec.menu || '',
     rec.ogun || '',
-    rec.hatLokasyon || '',
     rec.notlar || '',
     etiketDosya,
     urunDosyalar,
@@ -340,15 +287,12 @@ function recordToDetailRow(rec, routeName) {
   ];
 }
 
-/**
- * Seçili rut için Excel çalışma sayfalarını (`Ozet`, `Detay`, ve firma bazlı sayfalar) hazırlar.
- */
 export function buildRouteWorkbookSheets(routeName, records = []) {
   const groups = groupRecordsByCompany(records);
 
-  // 1) Ozet sayfası
   const ozetRows = [
     [
+      'Rut',
       'Firma_Adi',
       'Kayit_Sayisi',
       'Toplam_Adet',
@@ -362,6 +306,7 @@ export function buildRouteWorkbookSheets(routeName, records = []) {
 
   for (const g of groups) {
     ozetRows.push([
+      routeName,
       g.firmaAdi,
       g.kayitSayisi,
       g.toplamAdet,
@@ -374,6 +319,7 @@ export function buildRouteWorkbookSheets(routeName, records = []) {
   }
 
   ozetRows.push([
+    routeName,
     'GENEL TOPLAM',
     records.length,
     groups.reduce((s, g) => s + g.toplamAdet, 0),
@@ -384,7 +330,6 @@ export function buildRouteWorkbookSheets(routeName, records = []) {
     'Fotograflar/',
   ]);
 
-  // 2) Detay sayfası (firma sütunuyla gruplanmış)
   const detayRows = [DETAIL_HEADERS];
   for (const g of groups) {
     for (const rec of g.kayitlar) {
@@ -393,19 +338,10 @@ export function buildRouteWorkbookSheets(routeName, records = []) {
   }
 
   const sheets = [
-    {
-      name: 'Ozet',
-      rows: ozetRows,
-      colWidths: [26, 14, 14, 18, 18, 16, 18, 34],
-    },
-    {
-      name: 'Detay',
-      rows: detayRows,
-      colWidths: [22, 14, 24, 14, 16, 26, 10, 12, 14, 20, 16, 12, 14, 20, 26, 36, 32, 14, 18],
-    },
+    { name: 'Ozet', rows: ozetRows, colWidths: [14, 26, 14, 14, 18, 18, 16, 18, 34] },
+    { name: 'Detay', rows: detayRows, colWidths: [22, 14, 24, 26, 10, 14, 18, 16, 12, 20, 26, 36, 32, 14, 18] },
   ];
 
-  // 3) Her firma için ayrı sayfa
   for (const g of groups) {
     const compRows = [DETAIL_HEADERS];
     for (const rec of g.kayitlar) {
@@ -414,21 +350,13 @@ export function buildRouteWorkbookSheets(routeName, records = []) {
     sheets.push({
       name: g.firmaAdi,
       rows: compRows,
-      colWidths: [22, 14, 24, 14, 16, 26, 10, 12, 14, 20, 16, 12, 14, 20, 26, 36, 32, 14, 18],
+      colWidths: [22, 14, 24, 26, 10, 14, 18, 16, 12, 20, 26, 36, 32, 14, 18],
     });
   }
 
   return { sheets, groups };
 }
 
-/**
- * Tek bir rut için tam XLSX + Fotoğraf ZIP paketi üretir.
- *
- * Çıktı:
- * - Rapor_<RUTADI>_YYYY-MM-DD_HHmm.xlsx
- * - Fotograflar/<FIRMA_ADI>/<KAYIT_ID>_etiket.jpg
- * - Fotograflar/<FIRMA_ADI>/<KAYIT_ID>_urun_1.jpg
- */
 export async function buildRouteExportPackage({ route, records = [], photosById = new Map(), now = new Date() }) {
   const safeRoute = toSafePathSegment(route?.name, 'RUT');
   const stamp = formatFileTimestamp(now);
@@ -437,11 +365,7 @@ export async function buildRouteExportPackage({ route, records = [], photosById 
 
   const { sheets, groups } = buildRouteWorkbookSheets(route?.name || safeRoute, records);
   const xlsxBytes = buildXlsxBytes(sheets, now);
-
-  const zipEntries = [
-    { path: xlsxFileName, data: xlsxBytes },
-  ];
-
+  const zipEntries = [{ path: xlsxFileName, data: xlsxBytes }];
   let packedPhotoCount = 0;
 
   for (const g of groups) {
@@ -452,10 +376,7 @@ export async function buildRouteExportPackage({ route, records = [], photosById 
         const photo = photosById.get(rec.etiketFotoId);
         const bytes = await blobOrBytesToUint8(photo.blob || photo.data);
         if (bytes.length > 0) {
-          zipEntries.push({
-            path: `${folder}/${rec.id}_etiket.jpg`,
-            data: bytes,
-          });
+          zipEntries.push({ path: `${folder}/${rec.id}_etiket.jpg`, data: bytes });
           packedPhotoCount += 1;
         }
       }
@@ -467,10 +388,7 @@ export async function buildRouteExportPackage({ route, records = [], photosById 
         const photo = photosById.get(pid);
         const bytes = await blobOrBytesToUint8(photo.blob || photo.data);
         if (bytes.length > 0) {
-          zipEntries.push({
-            path: `${folder}/${rec.id}_urun_${i + 1}.jpg`,
-            data: bytes,
-          });
+          zipEntries.push({ path: `${folder}/${rec.id}_urun_${i + 1}.jpg`, data: bytes });
           packedPhotoCount += 1;
         }
       }
@@ -478,18 +396,13 @@ export async function buildRouteExportPackage({ route, records = [], photosById 
   }
 
   const zipBytes = buildZipBytes(zipEntries, now);
-  const zipBlob = new Blob([zipBytes], { type: 'application/zip' });
-  const xlsxBlob = new Blob([xlsxBytes], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-
   return {
     zipFileName,
     xlsxFileName,
     zipBytes,
     xlsxBytes,
-    zipBlob,
-    xlsxBlob,
+    zipBlob: new Blob([zipBytes], { type: 'application/zip' }),
+    xlsxBlob: new Blob([xlsxBytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
     groups,
     packedFileCount: zipEntries.length,
     packedPhotoCount,
@@ -501,8 +414,7 @@ async function blobOrBytesToUint8(input) {
   if (input instanceof Uint8Array) return input;
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
   if (typeof input.arrayBuffer === 'function') {
-    const ab = await input.arrayBuffer();
-    return new Uint8Array(ab);
+    return new Uint8Array(await input.arrayBuffer());
   }
   return new Uint8Array(0);
 }

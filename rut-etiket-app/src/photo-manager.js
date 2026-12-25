@@ -21,20 +21,17 @@ class PhotoManager {
         return {
           mode: 'custom_root',
           label: `Özel/Root yol tanımlı (${settings.customRootPath.trim()}) — erişim yoksa local dizine düşülür`,
-          fallbackSafe: true,
         };
       }
       return {
         mode: 'app_local_fallback',
         label: 'Özel/Root yoluna bu ortamda erişim yok — normal yerel dizin (IndexedDB) kullanılıyor',
-        fallbackSafe: true,
       };
     }
     if (this.safDirectoryHandle) {
       return {
         mode: 'saf_dir',
         label: `SAF klasörü bağlı: ${this.safDirectoryHandle.name}`,
-        fallbackSafe: true,
       };
     }
     return {
@@ -42,7 +39,6 @@ class PhotoManager {
       label: hasCapacitorFs
         ? 'Uygulama içi yerel dizin (Capacitor Directory.Data + IndexedDB)'
         : 'Uygulama içi yerel hafıza (IndexedDB)',
-      fallbackSafe: true,
     };
   }
 
@@ -69,9 +65,6 @@ class PhotoManager {
     }
   }
 
-  /**
-   * Opsiyonel özel/root yolu testi (hata vermez, erişim yoksa fallback döner).
-   */
   async verifyCustomRootPath(customPath) {
     const clean = String(customPath || '').trim();
     if (!clean) {
@@ -97,14 +90,9 @@ class PhotoManager {
     }
   }
 
-  /**
-   * Görsel dosyasını JPEG'e çevirip optimize eder (tamamen tarayıcı içinde/offline).
-   */
   async compressToJpeg(fileOrBlob, maxDim = APP_CONFIG.PHOTO_MAX_DIMENSION, quality = APP_CONFIG.PHOTO_JPEG_QUALITY) {
     if (!fileOrBlob) throw new Error('Fotoğraf dosyası bulunamadı.');
-    if (typeof createImageBitmap === 'undefined' && typeof Image === 'undefined') {
-      return fileOrBlob;
-    }
+    if (typeof Image === 'undefined') return fileOrBlob;
 
     try {
       const imgUrl = URL.createObjectURL(fileOrBlob);
@@ -141,9 +129,6 @@ class PhotoManager {
     }
   }
 
-  /**
-   * Fotoğrafı yerel veritabanına ve varsa bağlı SAF klasörüne / Capacitor local dizinine kaydeder.
-   */
   async storePhoto({ routeId, routeName, recordId, firmaAdi, kind, index = 1, fileOrBlob, settings }) {
     const isCompressed = settings?.autoCompress !== false;
     const blob = isCompressed
@@ -177,7 +162,6 @@ class PhotoManager {
 
     await localDB.savePhoto(entry);
 
-    // Opsiyonel: SAF klasörü seçiliyse ayna kopya yaz (hata olursa sessizce geç)
     if (this.safDirectoryHandle) {
       try {
         const rootDir = await this.safDirectoryHandle.getDirectoryHandle(APP_CONFIG.LOCAL_ROOT_DIR, { create: true });
@@ -189,11 +173,10 @@ class PhotoManager {
         await writable.write(blob);
         await writable.close();
       } catch {
-        // Fallback: IndexedDB zaten kaydı tutuyor
+        // IndexedDB zaten tutuyor
       }
     }
 
-    // Opsiyonel: Capacitor Filesystem varsa ayna kopya yaz (root yolu erişilemezse local Data dizini)
     const fs = window?.Capacitor?.Plugins?.Filesystem;
     if (fs) {
       const base64 = await this.blobToBase64(blob);
@@ -214,8 +197,53 @@ class PhotoManager {
   }
 
   /**
-   * Test veya demo için canvas üzerinden örnek etiket/ürün JPEG Blob üretir.
+   * Gerçek termal etiket görünümünde yüksek kaliteli sentetik etiket JPEG'i üretir (test & demo için).
    */
+  async createThermalLabelImageBlob({ urunAdi, adet, firmaAdi, menu, ogun, barkod, tarih, rutKodu }) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 860;
+    canvas.height = 520;
+    const ctx = canvas.getContext('2d');
+
+    // Sarı alt kağıt + beyaz etiket
+    ctx.fillStyle = '#e5df9e';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.roundRect(26, 26, canvas.width - 52, canvas.height - 52, 18);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 32px Arial, sans-serif';
+    ctx.fillText(`${urunAdi}   (  ${adet}  )`, 64, 96);
+
+    ctx.font = 'bold 42px Arial, sans-serif';
+    ctx.fillText(firmaAdi, 64, 158);
+
+    ctx.font = '500 26px Arial, sans-serif';
+    ctx.fillStyle = '#334155';
+    ctx.fillText(`${menu || 'Normal Menu'}        ${ogun || 'OGLE'}`, 64, 206);
+
+    // Basit görsel barkod çizgileri
+    ctx.fillStyle = '#0f172a';
+    for (let x = 64; x < 720; x += 9) {
+      const w = ((x * 7) % 5) + 2;
+      ctx.fillRect(x, 228, w, 66);
+    }
+    ctx.font = '500 26px monospace';
+    ctx.fillText(barkod || 'M00008658421', 260, 326);
+
+    ctx.font = 'bold 44px Arial, sans-serif';
+    ctx.fillText(String(adet), 64, 392);
+    ctx.font = '500 28px Arial, sans-serif';
+    ctx.fillText('150  8400', 250, 390);
+
+    ctx.font = '600 30px Arial, sans-serif';
+    ctx.fillText(`${tarih || '14.12.2026'}  (14) ${rutKodu}`, 64, 446);
+
+    return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  }
+
   async createSyntheticPhotoBlob(title, subtitle = '', accent = '#0284c7') {
     const canvas = document.createElement('canvas');
     canvas.width = 720;
@@ -234,9 +262,6 @@ class PhotoManager {
     lines.forEach((line, idx) => {
       ctx.fillText(line.slice(0, 44), 28, 125 + idx * 36);
     });
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
     return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
   }
 

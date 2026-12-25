@@ -1,12 +1,12 @@
 {
-  "name": "Rut & Etiket Toplama (Offline)",
+  "name": "Rut & Etiket Pro (Offline)",
   "short_name": "Rut Etiket",
-  "description": "Tamamen telefonun yerel hafızasında çalışan offline-first saha/depo rut ve etiket toplama uygulaması.",
+  "description": "Telefonun kendi yerel hafızasında çalışan offline-first saha sevkiyat, rut ayrımı ve etiket toplama uygulaması.",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#090f1d",
+  "theme_color": "#090f1d",
   "lang": "tr",
   "icons": [
     {
