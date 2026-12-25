@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Parser, Excel &amp; ZIP Test Raporu</title>
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body style="padding:16px;">
+  <main style="max-width:760px;">
+    <div class="card">
+      <div class="card-title">
+        <span>Otomatik Doğrulama: LIBAL MAKINA &amp; SUZME PEYNIR 25 GR</span>
+        <span id="summaryBadge" class="badge info">Çalışıyor...</span>
+      </div>
+      <div id="testResults" class="muted">Testler yürütülüyor...</div>
+      <div id="downloadArea" class="btn-row" style="margin-top:12px;"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>Ayrıştırılmış JSON Çıktıları</span></div>
+      <div id="jsonOutput" class="mono"></div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { runVerificationSuite } from './src/test-samples.js';
+    import { triggerBlobDownload } from './src/share-reset-guard.js';
+
+    const report = await runVerificationSuite();
+    const badge = document.getElementById('summaryBadge');
+    badge.textContent = `${report.passed}/${report.total} BAŞARILI`;
+    badge.className = `badge ${report.failed === 0 ? 'sent' : 'danger'}`;
+
+    document.getElementById('testResults').innerHTML = report.results
+      .map(
+        (r) => `
+        <div style="padding:6px 0;border-top:1px solid #2a3a5e;display:flex;justify-content:space-between;gap:8px;">
+          <span>${r.pass ? '✅' : '❌'} ${r.name}</span>
+          <span class="small muted">${r.detail || ''}</span>
+        </div>`
+      )
+      .join('');
+
+    document.getElementById('jsonOutput').textContent = JSON.stringify(report.samples, null, 2);
+
+    const dl = document.getElementById('downloadArea');
+    const btnZip = document.createElement('button');
+    btnZip.className = 'btn primary';
+    btnZip.textContent = `⬇ Test ZIP İndir (${report.exportPackage.zipFileName})`;
+    btnZip.onclick = () => triggerBlobDownload(report.exportPackage.zipBlob, report.exportPackage.zipFileName);
+
+    const btnXlsx = document.createElement('button');
+    btnXlsx.className = 'btn success';
+    btnXlsx.textContent = `⬇ Test Excel İndir (${report.exportPackage.xlsxFileName})`;
+    btnXlsx.onclick = () => triggerBlobDownload(report.exportPackage.xlsxBlob, report.exportPackage.xlsxFileName);
+
+    dl.append(btnZip, btnXlsx);
+
+    // Headless tarayıcı kontrolü için global sonuç
+    window.__TEST_REPORT__ = {
+      passed: report.passed,
+      failed: report.failed,
+      total: report.total,
+      xlsxFileName: report.exportPackage.xlsxFileName,
+      zipFileName: report.exportPackage.zipFileName,
+      packedFileCount: report.exportPackage.packedFileCount,
+    };
+  </script>
+</body>
+</html>

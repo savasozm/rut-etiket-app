@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Rut &amp; Etiket Toplama (Offline)</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body>
+  <!-- Üstte Sabit Aktif Rut Şeridi -->
+  <header class="sticky-header">
+    <div class="header-top">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Rut &amp; Etiket</span>
+      </div>
+      <span class="offline-badge">100% LOCAL / OFFLINE</span>
+    </div>
+
+    <div class="route-bar">
+      <select id="routeSelect" aria-label="Aktif Rut Seçimi"></select>
+      <button id="btnAddRouteToggle" class="btn sm" type="button">+ Rut</button>
+    </div>
+
+    <div id="newRouteRow" class="route-bar hidden" style="margin-top:8px;">
+      <input id="newRouteInput" type="text" placeholder="Yeni rut adı (örn: ALİAĞA)" />
+      <button id="btnCreateRoute" class="btn sm primary" type="button">Kaydet</button>
+    </div>
+
+    <div id="routeMeta" class="route-meta"></div>
+  </header>
+
+  <main>
+    <!-- SEKME 1: 2 ADIMLI ÇEKİM -->
+    <section id="panel-capture" class="panel active">
+      <div class="step-indicator">
+        <div id="stepPillA" class="step-pill active">Adım A: Etiket Çek &amp; Oku</div>
+        <div id="stepPillB" class="step-pill">Adım B: Ürün Fotoğrafı</div>
+      </div>
+
+      <!-- ADIM A -->
+      <div id="stepACard" class="card">
+        <div class="card-title">
+          <span>Adım A — Etiket Fotoğrafı &amp; OCR</span>
+          <span id="detectedTypeBadge" class="badge info hidden"></span>
+        </div>
+
+        <input id="labelPhotoInput" class="file-input-hidden" type="file" accept="image/*" capture="environment" />
+        <div class="btn-row" style="margin-bottom:10px;">
+          <button id="btnTakeLabelPhoto" class="btn primary" type="button">📷 Etiket Çek / Seç</button>
+          <button id="btnLoadSampleShipment" class="btn sm" type="button">Örnek: LIBAL</button>
+          <button id="btnLoadSampleParti" class="btn sm" type="button">Örnek: SÜZME</button>
+        </div>
+
+        <img id="labelPreviewImg" class="preview-img hidden" alt="Etiket önizleme" />
+
+        <div class="field" style="margin-top:10px;">
+          <label for="ocrRawInput">OCR Ham Metin (Cihaz OCR / Barkod çıktısı veya hızlı yapıştırma)</label>
+          <textarea id="ocrRawInput" placeholder="Etiket üzerindeki metni buraya yapıştırın veya fotoğraf çekin..."></textarea>
+        </div>
+
+        <button id="btnRunParser" class="btn full" type="button" style="margin-bottom:10px;">
+          ⚡ Metni Ayrıştır (Parti/SKT &amp; Sevkiyat Kuralları)
+        </button>
+
+        <div id="parserWarnings"></div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="fTip">Etiket Tipi</label>
+            <select id="fTip">
+              <option value="SEVKIYAT">Sevkiyat / Müşteri</option>
+              <option value="PARTI_SKT">Parti / SKT</option>
+              <option value="BELIRSIZ">Belirsiz</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fFirma">Firma Adı * (Boşsa FIRMA_BELIRSIZ)</label>
+            <input id="fFirma" type="text" placeholder="Örn: LIBAL MAKINA" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="fUrunAdi">Ürün Adı</label>
+            <input id="fUrunAdi" type="text" placeholder="Örn: BARDAK YOGURT" />
+          </div>
+          <div class="field">
+            <label for="fAdet">Adet / Miktar</label>
+            <input id="fAdet" type="number" step="any" placeholder="Örn: 56" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="fUrunKodu">Ürün Kodu</label>
+            <input id="fUrunKodu" type="text" placeholder="150-0030-0044" />
+          </div>
+          <div class="field">
+            <label for="fPartiNo">Parti No</label>
+            <input id="fPartiNo" type="text" placeholder="Örn: 1" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="fTarihSkt">Tarih / SKT</label>
+            <input id="fTarihSkt" type="text" placeholder="14.12.2026" />
+          </div>
+          <div class="field">
+            <label for="fBarkod">Barkod / Sevkiyat No</label>
+            <input id="fBarkod" type="text" placeholder="M00008658421" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="fMenu">Menü</label>
+            <input id="fMenu" type="text" placeholder="Normal Menü" />
+          </div>
+          <div class="field">
+            <label for="fOgun">Öğün</label>
+            <input id="fOgun" type="text" placeholder="OGLE" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="fHat">Hat / Lokasyon</label>
+            <input id="fHat" type="text" placeholder="CIGLI-4" />
+          </div>
+          <div class="field">
+            <label for="fNotlar">Not / El Yazısı</label>
+            <input id="fNotlar" type="text" placeholder="Örn: ACMA" />
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button id="btnClearStepA" class="btn sm" type="button">Formu Temizle</button>
+          <button id="btnConfirmStepA" class="btn success" type="button">✓ Onayla → Adım B'ye Geç</button>
+        </div>
+      </div>
+
+      <!-- ADIM B -->
+      <div id="stepBCard" class="card hidden">
+        <div class="card-title">
+          <span>Adım B — Bağlı Ürün / Kasa Fotoğrafı</span>
+          <span class="badge info">Çoklu Foto</span>
+        </div>
+
+        <div id="stepBSummary" class="alert success"></div>
+
+        <input id="productPhotoInput" class="file-input-hidden" type="file" accept="image/*" capture="environment" multiple />
+        <div class="btn-row" style="margin-bottom:8px;">
+          <button id="btnAddProductPhoto" class="btn primary" type="button">📷 Ürün / Kasa Fotoğrafı Ekle</button>
+          <button id="btnAddSyntheticProductPhoto" class="btn sm" type="button">Test Fotoğrafı Ekle</button>
+        </div>
+
+        <div id="productThumbGrid" class="thumb-grid"></div>
+
+        <div class="btn-row" style="margin-top:14px;">
+          <button id="btnBackToStepA" class="btn" type="button">← Adım A</button>
+          <button id="btnSkipProductPhoto" class="btn warning" type="button">Sadece Etiket / Atla</button>
+        </div>
+
+        <button id="btnSaveRecordFinal" class="btn success full" type="button" style="margin-top:10px;">
+          💾 Kaydı Yerel Hafızaya Tamamla
+        </button>
+      </div>
+    </section>
+
+    <!-- SEKME 2: FİRMALAR & KAYITLAR -->
+    <section id="panel-groups" class="panel">
+      <div id="groupsStats" class="stats-grid"></div>
+      <div id="companyGroupsContainer"></div>
+    </section>
+
+    <!-- SEKME 3: GÖNDER (XLSX + ZIP + WHATSAPP) -->
+    <section id="panel-send" class="panel">
+      <div class="card">
+        <div class="card-title">
+          <span>Rut ZIP Paketi &amp; WhatsApp Gönderim</span>
+          <span id="sendRouteBadge" class="badge info"></span>
+        </div>
+        <p class="muted" style="margin-bottom:10px;">
+          Aktif rut için tek bir <strong>ZIP</strong> paketi üretilir: içinde <code>Rapor_RUTADI_YYYY-MM-DD_HHmm.xlsx</code>
+          (<code>Ozet</code>, <code>Detay</code> ve her firma için ayrı sayfa) ile <code>Fotograflar/&lt;FIRMA_ADI&gt;/</code> klasörleri bulunur.
+          <strong>Gönderim sonrası veriler ASLA otomatik silinmez.</strong>
+        </p>
+
+        <div id="sendSummaryStats" class="stats-grid"></div>
+
+        <button id="btnBuildAndSend" class="btn success full" type="button">
+          📤 ZIP Oluştur ve Paylaş (WhatsApp / Share Sheet)
+        </button>
+
+        <div class="btn-row" style="margin-top:8px;">
+          <button id="btnDownloadZipOnly" class="btn sm" type="button">⬇ Sadece ZIP İndir</button>
+          <button id="btnDownloadXlsxOnly" class="btn sm" type="button">⬇ Sadece Excel (.xlsx)</button>
+        </div>
+
+        <div id="sendResultBox" class="hidden" style="margin-top:12px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Özet Mesaj Önizleme (WhatsApp)</span>
+          <button id="btnCopyWaMessage" class="btn sm" type="button">Kopyala</button>
+        </div>
+        <div id="waMessagePreview" class="mono"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Gönderim Geçmişi</span></div>
+        <div id="dispatchHistoryContainer" class="muted">Henüz gönderim yapılmadı.</div>
+      </div>
+    </section>
+
+    <!-- SEKME 4: AYARLAR & ÇİFT ONAYLI SIFIRLA -->
+    <section id="panel-settings" class="panel">
+      <div class="card">
+        <div class="card-title"><span>Yerel Depolama &amp; Açılış Ayarları</span></div>
+        <div id="storageStatusAlert" class="alert success"></div>
+
+        <div class="field">
+          <label for="sCustomRootPath">Opsiyonel Özel / Root Klasör Yolu (Android)</label>
+          <input id="sCustomRootPath" type="text" placeholder="Örn: /storage/emulated/0/RutEtiket (boş bırakılabilir)" />
+          <p class="small muted" style="margin-top:4px;">
+            Cihazda erişim veya root izni yoksa uygulama hata vermeden normal yerel dizin (IndexedDB / Directory.Data) ile devam eder.
+          </p>
+        </div>
+
+        <div class="btn-row" style="margin-bottom:10px;">
+          <button id="btnPickSafDir" class="btn sm" type="button">📁 SAF Klasörü Seç</button>
+          <button id="btnSaveSettings" class="btn sm primary" type="button">Ayarları Kaydet</button>
+        </div>
+
+        <div class="checkbox-row">
+          <input id="sAutoCompress" type="checkbox" checked />
+          <label for="sAutoCompress" style="margin:0;color:var(--text);">
+            Fotoğrafları yerelde JPEG olarak sıkıştır (hızlı ZIP &amp; düşük hafıza)
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Test / Demo Verileri</span></div>
+        <p class="muted" style="margin-bottom:10px;">
+          Parser ve Excel/ZIP üretimini hemen görmek için <strong>LIBAL MAKINA</strong> (sevkiyat) ve
+          <strong>SUZME PEYNIR 25 GR</strong> (parti/SKT — <code>FIRMA_BELIRSIZ</code>) örnek kayıtlarını aktif ruta ekler.
+        </p>
+        <div class="btn-row">
+          <button id="btnLoadDemoData" class="btn primary" type="button">🧪 Örnek Kayıtları Yükle</button>
+          <a class="btn" href="./tests.html" target="_blank">✅ Test Raporunu Aç</a>
+        </div>
+      </div>
+
+      <div class="card" style="border-color:rgba(239,68,68,0.5);">
+        <div class="card-title">
+          <span style="color:#fca5a5;">⚠ Çift Onaylı "Sıfırla"</span>
+          <span class="badge danger">Koruma Aktif</span>
+        </div>
+        <p class="muted" style="margin-bottom:10px;">
+          Veriler gönderim sonrası ASLA otomatik silinmez. Silme işlemi yalnızca yetkili bu iki adımlı onayı tamamladığında çalışır.
+        </p>
+
+        <div class="field">
+          <label for="resetScope">Sıfırlama Kapsamı</label>
+          <select id="resetScope">
+            <option value="route">Yalnızca seçili/aktif rutu sıfırla</option>
+            <option value="all">Tüm rutların kayıt ve fotoğraflarını sıfırla</option>
+          </select>
+        </div>
+
+        <div class="checkbox-row">
+          <input id="resetCheckbox" type="checkbox" />
+          <label for="resetCheckbox" style="margin:0;color:#fecaca;">
+            1. Onay: Seçili kapsamın yerel kayıtları, fotoğrafları ve gönderim geçmişi kalıcı olarak silinecek.
+          </label>
+        </div>
+
+        <div class="field">
+          <label id="resetConfirmLabel" for="resetConfirmInput">2. Onay: Aktif rut adını veya SIFIRLA yazın</label>
+          <input id="resetConfirmInput" type="text" placeholder="Örn: ALİAĞA veya SIFIRLA" />
+        </div>
+
+        <div id="resetFeedback"></div>
+
+        <button id="btnExecuteReset" class="btn danger full" type="button">
+          🗑 Onaylı Sıfırlamayı Çalıştır
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Alt Gezinme Çubuğu -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="capture" type="button">
+      <span class="icon">📷</span>
+      <span>Çekim</span>
+    </button>
+    <button class="nav-btn" data-tab="groups" type="button">
+      <span class="icon">🏢</span>
+      <span>Firmalar</span>
+    </button>
+    <button class="nav-btn" data-tab="send" type="button">
+      <span class="icon">📤</span>
+      <span>Gönder</span>
+    </button>
+    <button class="nav-btn" data-tab="settings" type="button">
+      <span class="icon">⚙</span>
+      <span>Ayarlar</span>
+    </button>
+  </nav>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
