@@ -24,10 +24,25 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Proje klasörünü bul
+        id: find_root
+        run: |
+          PKG=$(find . -maxdepth 4 -name "package.json" | head -n 1)
+          if [ -z "$PKG" ]; then
+            echo "HATA: package.json bulunamadı!"
+            find . -maxdepth 3
+            exit 1
+          fi
+          DIR=$(dirname "$PKG")
+          echo "root=$DIR" >> $GITHUB_OUTPUT
+          echo "Bulunan klasör: $DIR"
+
       - name: Bağımlılıkları yükle
+        working-directory: ${{ steps.find_root.outputs.root }}
         run: npm install
 
       - name: Web dosyalarını hazırla (www)
+        working-directory: ${{ steps.find_root.outputs.root }}
         run: |
           mkdir -p www
           cp -r index.html tests.html manifest.json sw.js assets src www/
@@ -39,12 +54,13 @@ jobs:
           "
 
       - name: Capacitor Android projesi oluştur ve senkronize et
+        working-directory: ${{ steps.find_root.outputs.root }}
         run: |
           npx cap add android
           npx cap sync android
 
       - name: Debug APK derle
-        working-directory: android
+        working-directory: ${{ steps.find_root.outputs.root }}/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
@@ -53,4 +69,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rut-etiket-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.find_root.outputs.root }}/android/app/build/outputs/apk/debug/app-debug.apk
